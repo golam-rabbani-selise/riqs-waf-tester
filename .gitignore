@@ -1,0 +1,10 @@
+# Local-only: policy exports (subscription IDs, IP lists), history with customer text, engine logs
+data/
+*.db
+*.db-*
+*.jsonl
+*.log
+*waf_ruleset*.json
+.env
+.DS_Store
+node_modules/

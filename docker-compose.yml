@@ -1,0 +1,26 @@
+name: waf-tester
+services:
+  waf-prod:
+    # ModSecurity v2.9 on Apache. The image ships CRS 3.3; we mount CRS 3.2.3 (what Azure prod runs) over it.
+    image: owasp/modsecurity-crs:3.3.10-apache-202611300311-lts@sha256:578e4244fbb1aa7289f26ac0d5a29a06eae77021b4cd9d7ab8b183fd63a96649
+    ports: ["127.0.0.1:8932:8080"]
+    environment:
+      MANUAL_MODE: "1"
+      MODSEC_RULE_ENGINE: DetectionOnly
+      MODSEC_AUDIT_ENGINE: "On"
+      MODSEC_AUDIT_LOG: /var/log/wt/audit.jsonl
+      MODSEC_AUDIT_LOG_FORMAT: JSON
+      MODSEC_AUDIT_LOG_TYPE: Serial
+      MODSEC_AUDIT_LOG_PARTS: ABHZ
+      MODSEC_RESP_BODY_ACCESS: "Off"
+      ERRORLOG: /var/log/wt/error.log
+      ACCESSLOG: /dev/null
+      BACKEND: http://127.0.0.1:1
+      PROXY_TIMEOUT: "2"
+    volumes:
+      - ./vendor/crs-3.2.3:/opt/owasp-crs:ro
+      - ./engine/setup.conf:/etc/modsecurity.d/setup.conf:ro
+      - ./data/engine/prod:/etc/modsecurity.d/active:ro
+      - ./data/logs/prod:/var/log/wt
+    logging: { driver: none }   # keep payloads out of Docker's logs
+    restart: unless-stopped

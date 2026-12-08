@@ -1,0 +1,1978 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WAF tester</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b0e14;
+    --surface: #121721;
+    --surface-2: #181f2c;
+    --well: #0d1118;
+    --hover: #1d2536;
+    --selected: #1e293d;
+    --line: #252f42;
+    --line-strong: #36445d;
+    --ink: #e6edf6;
+    --ink-2: #b4c1d4;
+    --mute: #8190a8;
+
+    --accent: #3b82f6;
+    --accent-hover: #2563eb;
+    --accent-ink: #ffffff;
+    --accent-soft: rgba(59, 130, 246, 0.14);
+    --accent-border: rgba(59, 130, 246, 0.45);
+
+    --block: #ef4444;
+    --block-badge: #dc2626;
+    --block-soft: rgba(239, 68, 68, 0.13);
+    --block-border: rgba(239, 68, 68, 0.5);
+    --block-ink: #fca5a5;
+
+    --pass: #22c55e;
+    --pass-badge: #16a34a;
+    --pass-soft: rgba(34, 197, 94, 0.12);
+    --pass-border: rgba(34, 197, 94, 0.45);
+    --pass-ink: #86efac;
+
+    --warn: #f59e0b;
+    --warn-badge: #d97706;
+    --warn-soft: rgba(245, 158, 11, 0.14);
+    --warn-border: rgba(245, 158, 11, 0.5);
+    --warn-ink: #fcd34d;
+
+    --allow: #38bdf8;
+    --allow-badge: #0284c7;
+    --allow-soft: rgba(56, 189, 248, 0.12);
+    --allow-border: rgba(56, 189, 248, 0.48);
+    --allow-ink: #7dd3fc;
+
+    --mark-bg: #fde047;
+    --mark-ink: #0f172a;
+    --chip-bg: #1d2638;
+    --shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+
+    --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  }
+
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      color-scheme: light;
+      --bg: #f3f5f8;
+      --surface: #ffffff;
+      --surface-2: #f8fafc;
+      --well: #f1f4f9;
+      --hover: #eef2f8;
+      --selected: #e7effd;
+      --line: #dce2ec;
+      --line-strong: #c2ccdc;
+      --ink: #141b26;
+      --ink-2: #3b475c;
+      --mute: #647287;
+
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --accent-ink: #ffffff;
+      --accent-soft: rgba(37, 99, 235, 0.1);
+      --accent-border: rgba(37, 99, 235, 0.35);
+
+      --block: #dc2626;
+      --block-badge: #dc2626;
+      --block-soft: rgba(220, 38, 38, 0.08);
+      --block-border: rgba(220, 38, 38, 0.38);
+      --block-ink: #b91c1c;
+
+      --pass: #16a34a;
+      --pass-badge: #16a34a;
+      --pass-soft: rgba(22, 163, 74, 0.08);
+      --pass-border: rgba(22, 163, 74, 0.38);
+      --pass-ink: #15803d;
+
+      --warn: #d97706;
+      --warn-badge: #d97706;
+      --warn-soft: rgba(217, 119, 6, 0.1);
+      --warn-border: rgba(217, 119, 6, 0.42);
+      --warn-ink: #92400e;
+
+      --allow: #0284c7;
+      --allow-badge: #0284c7;
+      --allow-soft: rgba(2, 132, 199, 0.09);
+      --allow-border: rgba(2, 132, 199, 0.38);
+      --allow-ink: #0369a1;
+
+      --mark-bg: #fde047;
+      --mark-ink: #111827;
+      --chip-bg: #e9eef5;
+      --shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+    }
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f3f5f8;
+    --surface: #ffffff;
+    --surface-2: #f8fafc;
+    --well: #f1f4f9;
+    --hover: #eef2f8;
+    --selected: #e7effd;
+    --line: #dce2ec;
+    --line-strong: #c2ccdc;
+    --ink: #141b26;
+    --ink-2: #3b475c;
+    --mute: #647287;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-ink: #ffffff;
+    --accent-soft: rgba(37, 99, 235, 0.1);
+    --accent-border: rgba(37, 99, 235, 0.35);
+    --block: #dc2626;
+    --block-badge: #dc2626;
+    --block-soft: rgba(220, 38, 38, 0.08);
+    --block-border: rgba(220, 38, 38, 0.38);
+    --block-ink: #b91c1c;
+    --pass: #16a34a;
+    --pass-badge: #16a34a;
+    --pass-soft: rgba(22, 163, 74, 0.08);
+    --pass-border: rgba(22, 163, 74, 0.38);
+    --pass-ink: #15803d;
+    --warn: #d97706;
+    --warn-badge: #d97706;
+    --warn-soft: rgba(217, 119, 6, 0.1);
+    --warn-border: rgba(217, 119, 6, 0.42);
+    --warn-ink: #92400e;
+    --allow: #0284c7;
+    --allow-badge: #0284c7;
+    --allow-soft: rgba(2, 132, 199, 0.09);
+    --allow-border: rgba(2, 132, 199, 0.38);
+    --allow-ink: #0369a1;
+    --mark-bg: #fde047;
+    --mark-ink: #111827;
+    --chip-bg: #e9eef5;
+    --shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font: 13.5px/1.48 var(--sans);
+    background: var(--bg);
+    color: var(--ink);
+    min-height: 100vh;
+  }
+
+  code, .mono {
+    font-family: var(--mono);
+    font-size: 12px;
+    word-break: break-word;
+  }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* ---------- Top Header ---------- */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+  }
+  .topbar-inner {
+    max-width: 1680px;
+    margin: 0 auto;
+    padding: 10px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .brand-group, .policy-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-right: 4px;
+  }
+  .brand svg { width: 20px; height: 20px; color: var(--accent); flex-shrink: 0; }
+  .brand h1 { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; margin: 0; }
+  .crs-tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--chip-bg);
+    color: var(--ink-2);
+    border: 1px solid var(--line);
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    display: inline-block;
+    background: var(--mute);
+    flex-shrink: 0;
+  }
+  .dot.ok { background: var(--pass); box-shadow: 0 0 0 3px var(--pass-soft); }
+  .dot.bad { background: var(--block); box-shadow: 0 0 0 3px var(--block-soft); }
+  .sep { color: var(--line-strong); }
+
+  .policy-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--mute);
+  }
+  .policy-field select {
+    width: auto;
+    max-width: 340px;
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 5px 8px;
+  }
+
+  .header-msg {
+    max-width: 1680px;
+    margin: 0 auto;
+    padding: 6px 18px 8px;
+    border-top: 1px solid var(--line);
+    background: var(--surface-2);
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+  .header-msg:empty { display: none; }
+
+  /* ---------- Controls & Buttons ---------- */
+  input, select, textarea, button { font: inherit; color: inherit; }
+  input, select, textarea {
+    width: 100%;
+    padding: 7px 9px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--well);
+    color: var(--ink);
+    transition: border-color 0.12s ease, box-shadow 0.12s ease;
+  }
+  input:focus, select:focus, textarea:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+  }
+  textarea {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    line-height: 1.48;
+    resize: vertical;
+  }
+  select { cursor: pointer; }
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    background: var(--surface-2);
+    color: var(--ink);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.12s ease, border-color 0.12s ease, transform 0.05s ease;
+  }
+  button svg { width: 14px; height: 14px; flex-shrink: 0; }
+  button:hover:not(:disabled) { background: var(--hover); border-color: var(--mute); }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button:disabled { opacity: 0.48; cursor: not-allowed; }
+
+  button.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+  button.primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+  button.btn-sm { padding: 4px 9px; font-size: 12px; }
+  button.btn-icon { padding: 5px 8px; }
+  button.danger-ghost {
+    border-color: transparent;
+    background: transparent;
+    color: var(--mute);
+    padding: 3px 7px;
+  }
+  button.danger-ghost:hover:not(:disabled) {
+    background: var(--block-soft);
+    border-color: var(--block-border);
+    color: var(--block-ink);
+  }
+
+  kbd {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.22);
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    color: #fff;
+    line-height: 1.3;
+  }
+  button:not(.primary) kbd {
+    background: var(--well);
+    border-color: var(--line-strong);
+    color: var(--mute);
+  }
+
+  /* ---------- Main Layout ---------- */
+  main {
+    max-width: 1680px;
+    margin: 0 auto;
+    padding: 16px 18px 28px;
+    display: grid;
+    grid-template-columns: minmax(410px, 0.94fr) minmax(490px, 1.26fr);
+    gap: 16px;
+    align-items: start;
+  }
+
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .panel.wide { grid-column: 1 / -1; }
+
+  .panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+  }
+  .panel-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .step-badge {
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    color: var(--accent);
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  h2 {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ink-2);
+    margin: 0;
+  }
+  h3 {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--mute);
+    margin: 0 0 8px;
+  }
+
+  /* ---------- Request Panel ---------- */
+  .entry-bar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 10px;
+    margin-bottom: 12px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  .entry-bar .primary { flex: 1 1 185px; padding: 8px 14px; }
+  .entry-bar .entry-secondary { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  .req-notes {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+  .req-notes:empty { display: none; }
+  .req-note {
+    font-size: 12px;
+    line-height: 1.45;
+    padding: 7px 10px;
+    border-radius: 6px;
+    border-left: 3px solid var(--accent);
+    background: var(--accent-soft);
+    color: var(--ink-2);
+  }
+  .req-note ul { margin: 0; padding-left: 16px; }
+  .req-note li { margin: 2px 0; }
+  .req-note.is-warn {
+    border-left-color: var(--warn);
+    background: var(--warn-soft);
+    color: var(--warn-ink);
+    font-weight: 600;
+  }
+
+  .field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 10px 0 4px;
+  }
+  label.field-lbl {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-2);
+    margin: 0;
+  }
+  .hint { font-size: 11.5px; color: var(--mute); }
+
+  .endpoint-row {
+    display: grid;
+    grid-template-columns: 106px 1fr;
+    gap: 8px;
+  }
+  #method { font-family: var(--mono); font-weight: 600; }
+  #path { font-family: var(--mono); font-size: 12.5px; }
+
+  .body-tools {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .size-tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--mute);
+  }
+  .size-tag.over { color: var(--warn-ink); font-weight: 600; }
+
+  .exec-row {
+    display: flex;
+    gap: 8px;
+    align-items: end;
+    margin-top: 12px;
+  }
+  .exec-row > .label-wrap { flex: 1; }
+  .exec-row > #testBtn { padding: 8px 16px; min-height: 35px; }
+
+  /* ---------- Result / Verdict & Evidence ---------- */
+  .empty-state {
+    padding: 36px 20px;
+    text-align: center;
+    border: 1px dashed var(--line-strong);
+    border-radius: 8px;
+    background: var(--surface-2);
+  }
+  .empty-state svg { width: 32px; height: 32px; color: var(--mute); margin-bottom: 10px; }
+  .empty-state p { margin: 4px auto; max-width: 460px; color: var(--ink-2); }
+  .empty-flow {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 14px;
+  }
+  .flow-pill {
+    font-size: 11.5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--well);
+    border: 1px solid var(--line);
+    color: var(--mute);
+  }
+
+  .verdict-hero {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 16px;
+    align-items: center;
+    padding: 16px 18px;
+    border-radius: 9px;
+    border: 1px solid var(--line-strong);
+    margin-bottom: 12px;
+  }
+  .verdict-hero.v-block { background: var(--block-soft); border-color: var(--block-border); }
+  .verdict-hero.v-pass { background: var(--pass-soft); border-color: var(--pass-border); }
+  .verdict-hero.v-allowed { background: var(--allow-soft); border-color: var(--allow-border); }
+  .verdict-hero.v-incomplete { background: var(--warn-soft); border-color: var(--warn-border); }
+
+  .verdict-main {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    min-width: 0;
+  }
+  .verdict-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+  .verdict-icon svg { width: 20px; height: 20px; }
+  .v-block .verdict-icon { background: var(--block-badge); }
+  .v-pass .verdict-icon { background: var(--pass-badge); }
+  .v-allowed .verdict-icon { background: var(--allow-badge); }
+  .v-incomplete .verdict-icon { background: var(--warn-badge); }
+
+  .verdict-title {
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    line-height: 1.2;
+    word-break: break-word;
+  }
+  .v-block .verdict-title { color: var(--block-ink); }
+  .v-pass .verdict-title { color: var(--pass-ink); }
+  .v-allowed .verdict-title { color: var(--allow-ink); }
+  .v-incomplete .verdict-title { color: var(--warn-ink); }
+
+  .verdict-sub {
+    margin-top: 4px;
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+  .verdict-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .score-panel {
+    min-width: 170px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    text-align: right;
+  }
+  .score-readout {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 22px;
+    font-weight: 800;
+    line-height: 1.1;
+  }
+  .score-thr { font-size: 14px; font-weight: 500; color: var(--mute); }
+  .score-lbl {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--mute);
+    margin-top: 2px;
+  }
+  .score-bar {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--well);
+    border: 1px solid var(--line);
+    overflow: hidden;
+    margin-top: 8px;
+  }
+  .score-fill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 0.2s ease;
+  }
+  .v-block .score-fill { background: var(--block); }
+  .v-pass .score-fill { background: var(--pass); }
+  .v-allowed .score-fill { background: var(--allow); }
+  .v-incomplete .score-fill { background: var(--warn); }
+
+  .note {
+    font-size: 12.5px;
+    color: var(--warn-ink);
+    background: var(--warn-soft);
+    border: 1px solid var(--warn-border);
+    border-radius: 6px;
+    padding: 7px 10px;
+    margin: 6px 0;
+  }
+  .note.warn {
+    font-size: 13px;
+    font-weight: 600;
+    border-left: 4px solid var(--warn);
+  }
+
+  .sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 16px 0 8px;
+  }
+  .count-pill {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--chip-bg);
+    border: 1px solid var(--line);
+    color: var(--ink-2);
+  }
+
+  /* ---------- Rule Evidence Cards ---------- */
+  .rule-list { display: flex; flex-direction: column; gap: 10px; }
+  .rule-card {
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--block);
+    border-radius: 8px;
+    padding: 12px 13px;
+  }
+  .rule-card.is-log { border-left-color: var(--mute); }
+  .rule-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .rule-id-group {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+  .rule-id {
+    font-family: var(--mono);
+    font-weight: 700;
+    font-size: 13px;
+    padding: 2px 8px;
+    border-radius: 5px;
+    background: var(--block-soft);
+    border: 1px solid var(--block-border);
+    color: var(--block-ink);
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  a.rule-id:hover { filter: brightness(1.12); text-decoration: underline; }
+  .rule-card.is-log .rule-id {
+    background: var(--chip-bg);
+    border-color: var(--line-strong);
+    color: var(--ink-2);
+  }
+  .rule-score {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 5px;
+    background: var(--well);
+    border: 1px solid var(--line);
+    color: var(--ink);
+  }
+  .rule-msg {
+    margin: 7px 0 8px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .rule-kv {
+    display: grid;
+    grid-template-columns: 82px 1fr;
+    gap: 5px 10px;
+    font-size: 12px;
+    align-items: start;
+  }
+  .kv-k {
+    color: var(--mute);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding-top: 3px;
+  }
+  .target-var {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: var(--well);
+    border: 1px solid var(--line);
+    color: var(--ink);
+  }
+  .match-well {
+    padding: 7px 9px;
+    border-radius: 6px;
+    background: var(--well);
+    border: 1px solid var(--line);
+    color: var(--ink-2);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.5;
+  }
+  mark {
+    background: var(--mark-bg);
+    color: var(--mark-ink);
+    font-weight: 700;
+    padding: 1px 3px;
+    border-radius: 3px;
+    white-space: pre-wrap;
+  }
+  .what-if {
+    margin-top: 8px;
+    padding: 6px 9px;
+    border-radius: 6px;
+    background: var(--well);
+    border: 1px solid var(--line);
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .rule-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 9px;
+  }
+  .fixesOut {
+    margin-top: 9px;
+    padding: 9px 11px;
+    border-radius: 6px;
+    background: var(--well);
+    border: 1px solid var(--line);
+  }
+  .fixesOut:empty { display: none; }
+  .fixes { margin: 0; padding-left: 18px; font-size: 12.5px; }
+  .fixes li { margin: 4px 0; }
+
+  /* ---------- Chips & Badges ---------- */
+  .chip {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    background: var(--chip-bg);
+    border: 1px solid var(--line);
+    color: var(--ink-2);
+    margin: 1px 2px;
+  }
+  .chip.matched { background: var(--block-soft); border-color: var(--block-border); color: var(--block-ink); font-weight: 600; }
+  .chip.ambiguous { background: var(--warn-soft); border-color: var(--warn-border); color: var(--warn-ink); font-weight: 600; }
+  .chip.unknown, .chip.regexError { background: var(--allow-soft); border-color: var(--allow-border); color: var(--allow-ink); font-weight: 600; }
+
+  .vbadge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .vb-block { background: var(--block-soft); border: 1px solid var(--block-border); color: var(--block-ink); }
+  .vb-pass { background: var(--pass-soft); border: 1px solid var(--pass-border); color: var(--pass-ink); }
+  .vb-allowed { background: var(--allow-soft); border: 1px solid var(--allow-border); color: var(--allow-ink); }
+
+  .custom-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+  .custom-item {
+    padding: 7px 10px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    font-size: 12.5px;
+  }
+
+  .ok { color: var(--pass-ink); font-weight: 700; }
+  .bad { color: var(--block-ink); font-weight: 700; }
+  .muted { color: var(--mute); font-size: 12.5px; }
+  .err { color: var(--block-ink); white-space: pre-wrap; font-size: 12.5px; margin: 6px 0 0; }
+  .err:empty { display: none; }
+
+  details.fidelity {
+    margin-top: 12px;
+    padding: 8px 11px;
+    border-radius: 7px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+  }
+  details.fidelity summary {
+    cursor: pointer;
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  details.fidelity ul { margin: 8px 0 6px; padding-left: 18px; color: var(--ink-2); font-size: 12px; }
+  details.fidelity li { margin: 3px 0; }
+
+  /* ---------- Batch Table inside Result ---------- */
+  .batch-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 8px;
+    margin-bottom: 10px;
+    border: 1px solid var(--line);
+  }
+  .batch-banner.has-block { background: var(--block-soft); border-color: var(--block-border); color: var(--block-ink); }
+  .batch-banner.all-pass { background: var(--pass-soft); border-color: var(--pass-border); color: var(--pass-ink); }
+  .batch-banner strong { font-size: 16px; }
+
+  /* ---------- History & Tables ---------- */
+  .hist-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .purge-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 8px;
+    border-radius: 7px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+  }
+  .purge-group input { width: 64px; padding: 4px 6px; text-align: center; font-family: var(--mono); font-size: 12px; }
+
+  .filters {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(110px, 1fr)) auto;
+    gap: 8px;
+    align-items: end;
+    margin-bottom: 12px;
+    padding: 10px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+  }
+  .filters label { display: block; font-size: 11px; color: var(--mute); margin: 0 0 3px; text-transform: uppercase; letter-spacing: 0.04em; font-weight: 600; }
+  .filter-btns { display: flex; gap: 6px; }
+
+  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--well); }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td {
+    text-align: left;
+    padding: 7px 9px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: middle;
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  th {
+    font-size: 11px;
+    color: var(--mute);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    background: var(--surface-2);
+    white-space: nowrap;
+  }
+  tr.click { cursor: pointer; transition: background 0.08s ease; }
+  tr.click:hover { background: var(--hover); }
+  tr.click.is-selected { background: var(--selected); }
+
+  .method-tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--chip-bg);
+    border: 1px solid var(--line);
+    color: var(--ink);
+  }
+  .preview-cell { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .preview-label { color: var(--ink); font-weight: 600; margin-right: 6px; }
+
+  .diff-box {
+    margin-bottom: 12px;
+    padding: 12px 14px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--line-strong);
+  }
+  .diff-box:empty { display: none; }
+  .diff-box ul { margin: 4px 0 10px; padding-left: 18px; }
+  .diff-box li { margin: 3px 0; }
+  .diff-link { cursor: pointer; }
+  .diff-link:hover { text-decoration: underline; color: var(--accent); }
+
+  /* ---------- Dialogs ---------- */
+  dialog {
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    padding: 18px;
+    box-shadow: var(--shadow);
+    width: min(760px, 95vw);
+    max-height: 90vh;
+  }
+  dialog::backdrop {
+    background: rgba(5, 8, 13, 0.72);
+    backdrop-filter: blur(3px);
+  }
+  dialog h2 { margin-bottom: 6px; color: var(--ink); font-size: 14px; text-transform: none; letter-spacing: 0; }
+  dialog p { margin: 6px 0 10px; }
+  .dlg-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 12px;
+    flex-wrap: wrap;
+  }
+  .cmp-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    gap: 10px;
+    align-items: end;
+  }
+  .cmp-out {
+    margin-top: 12px;
+    max-height: 55vh;
+    overflow: auto;
+    padding: 10px;
+    border-radius: 7px;
+    background: var(--well);
+    border: 1px solid var(--line);
+  }
+  .cmp-out:empty { display: none; }
+  .cmp-section { margin-bottom: 12px; }
+  .cmp-section ul { margin: 4px 0; padding-left: 18px; }
+
+  @media (max-width: 1100px) {
+    main { grid-template-columns: 1fr; }
+    .filters { grid-template-columns: repeat(2, 1fr); }
+    .verdict-hero { grid-template-columns: 1fr; }
+    .score-panel { text-align: left; }
+    .cmp-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 600px) {
+    .filters { grid-template-columns: 1fr; }
+    .endpoint-row { grid-template-columns: 92px 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand-group">
+      <div class="brand">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M12 3l7 3v5c0 5-3.5 8.8-7 10-3.5-1.2-7-5-7-10V6l7-3z"/>
+          <path d="M9.5 12.2l1.8 1.8 3.5-3.8"/>
+        </svg>
+        <h1>WAF tester</h1>
+        <span id="crsTag" class="crs-tag">CRS 3.2</span>
+      </div>
+      <div class="status-pill" title="Local ModSecurity container status and active host">
+        <span id="engineDot" class="dot"></span>
+        <span id="engineText">engine</span>
+        <span class="sep">|</span>
+        <span>Host <code id="site">—</code></span>
+      </div>
+    </div>
+
+    <div class="policy-group">
+      <label class="policy-field" for="policySel">
+        <span>Policy</span>
+        <select id="policySel"></select>
+      </label>
+      <button id="importBtn" type="button">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M10 3v9m0 0l-3.5-3.5M10 12l3.5-3.5M4 14.5v1.5h12v-1.5"/>
+        </svg>
+        Import policy JSON…
+      </button>
+      <input id="importFile" type="file" accept=".json" hidden>
+      <button id="compareBtn" type="button">Compare policies…</button>
+      <button id="themeBtn" type="button" class="btn-icon" title="Switch light / dark theme" aria-label="Switch theme"></button>
+    </div>
+  </div>
+  <div id="headerMsg" class="header-msg" role="status"></div>
+</header>
+
+<dialog id="alertDlg">
+  <h2>Paste from a Slack WAF alert</h2>
+  <p class="muted">Paste the alert's <b>Encrypted payload</b> code blocks, or the whole message. Large alerts come as several messages
+    ("WAF block (continued)"): copy all of them into this box, in any order. Or paste the output of <code>scripts/decrypt-waf-payload.mjs</code>.
+    Encrypted payloads are decrypted here, on this machine.</p>
+  <p id="alertKeyMsg" class="muted"></p>
+  <textarea id="alertText" rows="12" spellcheck="false" placeholder='{"v":1,"kid":"waf-2026-12","alg":"RSA-OAEP-256+A256GCM",...}   or   {"method":"POST","url":"https://app.ipex.ch/api/...","body":{...}}'></textarea>
+  <p id="alertErr" class="err"></p>
+  <div class="dlg-actions">
+    <button id="alertCancel" type="button">Cancel</button>
+    <button id="alertOk" type="button">Fill form</button>
+    <button id="alertTest" type="button" class="primary">Fill form and test</button>
+  </div>
+</dialog>
+
+<dialog id="curlDlg">
+  <h2>Paste a cURL request</h2>
+  <p class="muted">Chrome DevTools → Network → right-click the request → Copy → <b>Copy as cURL (bash)</b>. Paste it here.</p>
+  <textarea id="curlText" rows="12" spellcheck="false" placeholder="curl 'https://app.ipex.ch/api/...' -H 'content-type: application/json' --data-raw '{...}'"></textarea>
+  <p id="curlErr" class="err"></p>
+  <div class="dlg-actions">
+    <button id="curlCancel" type="button">Cancel</button>
+    <button id="curlOk" type="button" class="primary">Fill form</button>
+  </div>
+</dialog>
+
+<dialog id="cmpDlg" style="width:min(920px, 95vw)">
+  <h2>Compare policy versions</h2>
+  <div class="cmp-grid">
+    <div>
+      <label class="field-lbl" for="cmpA">Older</label>
+      <select id="cmpA"></select>
+    </div>
+    <div>
+      <label class="field-lbl" for="cmpB">Newer</label>
+      <select id="cmpB"></select>
+    </div>
+    <div>
+      <button id="cmpRun" type="button" class="primary">Compare</button>
+    </div>
+  </div>
+  <div id="cmpOut" class="cmp-out"></div>
+  <div class="dlg-actions">
+    <button id="cmpClose" type="button">Close</button>
+  </div>
+</dialog>
+
+<main>
+  <section id="requestPane" class="panel">
+    <div class="panel-head">
+      <div class="panel-title">
+        <span class="step-badge">1</span>
+        <h2>Request</h2>
+      </div>
+      <span class="hint">127.0.0.1 local inspection</span>
+    </div>
+
+    <div class="entry-bar">
+      <button id="alertBtn" type="button" class="primary">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M10 2.5L2.5 16.5h15L10 2.5z"/>
+          <path d="M10 8v4m0 2.5h.01"/>
+        </svg>
+        Paste from alert…
+      </button>
+      <div class="entry-secondary">
+        <button id="curlBtn" type="button">Paste cURL…</button>
+        <button id="harBtn" type="button">Batch test HAR…</button>
+        <input id="harFile" type="file" accept=".har,.json" hidden>
+      </div>
+    </div>
+
+    <div id="reqNotes" class="req-notes"></div>
+
+    <div class="field-head">
+      <label class="field-lbl" for="path">Method &amp; Path (or full URL)</label>
+    </div>
+    <div class="endpoint-row">
+      <select id="method" aria-label="HTTP Method">
+        <option>POST</option><option>PUT</option><option>PATCH</option><option>GET</option><option>DELETE</option>
+      </select>
+      <input id="path" value="/api/business-ipex/" placeholder="/api/...">
+    </div>
+
+    <div class="field-head">
+      <label class="field-lbl" for="headers">Headers</label>
+      <span class="hint">One per line; Authorization / Cookie values masked</span>
+    </div>
+    <textarea id="headers" rows="5" spellcheck="false"></textarea>
+
+    <div class="field-head">
+      <label class="field-lbl" for="body">Body</label>
+      <div class="body-tools">
+        <span id="bodySize" class="size-tag num">0 B</span>
+        <button id="prettyBtn" type="button" class="btn-sm">Format JSON</button>
+      </div>
+    </div>
+    <textarea id="body" rows="13" spellcheck="false" placeholder='{"Remarks":"Partner & more details"}'></textarea>
+    <p id="bodyErr" class="err"></p>
+
+    <div class="exec-row">
+      <div class="label-wrap">
+        <div class="field-head" style="margin-top:0">
+          <label class="field-lbl" for="label">Label (optional)</label>
+        </div>
+        <input id="label" placeholder="e.g. client report 12 Dec, case remarks">
+      </div>
+      <button id="testBtn" type="button" class="primary">
+        Test
+        <kbd id="shortcutHint">⌘ Enter</kbd>
+      </button>
+    </div>
+  </section>
+
+  <section id="result" class="panel">
+    <div class="panel-head">
+      <div class="panel-title">
+        <span class="step-badge">2</span>
+        <h2>Verdict &amp; Evidence</h2>
+      </div>
+    </div>
+    <div class="empty-state">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <path d="M12 3l7 3v5c0 5-3.5 8.8-7 10-3.5-1.2-7-5-7-10V6l7-3z"/>
+        <path d="M12 8v4m0 3h.01"/>
+      </svg>
+      <p><b>Ready to inspect.</b> Paste a Slack WAF alert, a cURL command, or edit the request on the left and press <b>Test</b>.</p>
+      <div class="empty-flow">
+        <span class="flow-pill">1. Input (Alert / cURL / HAR)</span>
+        <span class="flow-pill">2. Verdict &amp; Score</span>
+        <span class="flow-pill">3. Matched Rules &amp; Fixes</span>
+        <span class="flow-pill">4. History</span>
+      </div>
+    </div>
+  </section>
+
+  <section id="historyPane" class="panel wide">
+    <div class="panel-head">
+      <div class="panel-title">
+        <span class="step-badge">3</span>
+        <h2>History</h2>
+        <span id="histCount" class="count-pill">0</span>
+      </div>
+      <div class="hist-actions">
+        <span id="histMsg" class="muted"></span>
+        <button id="rerunBtn" type="button">Re-run history against active policy</button>
+        <div class="purge-group">
+          <span class="muted">Purge older than</span>
+          <input id="purgeDays" type="number" min="0" value="30" aria-label="Purge days">
+          <span class="muted">days</span>
+          <button id="purgeBtn" type="button" class="btn-sm">Purge</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="diff" class="diff-box"></div>
+
+    <div class="filters">
+      <div>
+        <label for="fFamily">Rule family</label>
+        <select id="fFamily">
+          <option value="">any</option>
+          <option value="911">911 method</option><option value="913">913 scanner</option><option value="920">920 protocol</option>
+          <option value="921">921 protocol attack</option><option value="930">930 LFI</option><option value="931">931 RFI</option>
+          <option value="932">932 RCE / command</option><option value="933">933 PHP</option><option value="941">941 XSS</option>
+          <option value="942">942 SQLi</option><option value="943">943 session</option><option value="944">944 Java</option>
+          <option value="general">general</option><option value="custom">custom rule</option>
+        </select>
+      </div>
+      <div>
+        <label for="fVerdict">Verdict</label>
+        <select id="fVerdict">
+          <option value="">any</option><option value="block">block</option><option value="pass">pass</option><option value="allowed">allowed</option>
+        </select>
+      </div>
+      <div>
+        <label for="fEndpoint">Endpoint</label>
+        <select id="fEndpoint"><option value="">any</option></select>
+      </div>
+      <div>
+        <label for="fPolicy">Policy</label>
+        <select id="fPolicy"><option value="">any</option></select>
+      </div>
+      <div><label for="fFrom">From</label><input id="fFrom" type="date"></div>
+      <div><label for="fTo">To</label><input id="fTo" type="date"></div>
+      <div><label for="fQ">Search text</label><input id="fQ" placeholder="path, body, label"></div>
+      <div class="filter-btns">
+        <button id="filterBtn" type="button">Filter</button>
+        <button id="clearFiltersBtn" type="button" title="Reset all filters">Reset</button>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Time</th><th>Method</th><th>Endpoint</th><th>Verdict</th><th>Score</th><th>Rules</th><th>Label / body</th><th></th>
+          </tr>
+        </thead>
+        <tbody id="histBody"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') n.className = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else if (v != null && v !== false) n.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) n.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return n;
+};
+const svgIcon = (paths, viewBox = '0 0 20 20') => {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', viewBox);
+  s.setAttribute('fill', 'none');
+  s.setAttribute('stroke', 'currentColor');
+  s.setAttribute('stroke-width', '2');
+  s.setAttribute('aria-hidden', 'true');
+  for (const d of paths) {
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p.setAttribute('d', d);
+    s.append(p);
+  }
+  return s;
+};
+const api = async (path, opts = {}) => {
+  const r = await fetch(path, opts);
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || r.statusText);
+  return d;
+};
+
+const DEFAULT_HEADERS = [
+  'Content-Type: application/json',
+  'Accept: application/json, text/plain, */*',
+  'User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36',
+  'Origin: https://app.ipex.ch',
+  'Referer: https://app.ipex.ch/'
+].join('\n');
+$('headers').value = DEFAULT_HEADERS;
+
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+$('shortcutHint').textContent = isMac ? '⌘ Enter' : 'Ctrl+Enter';
+
+// ---------- Theme switcher (dark default; honors prefers-color-scheme: light when auto) ----------
+function currentThemeIsLight() {
+  const t = document.documentElement.getAttribute('data-theme');
+  if (t === 'light') return true;
+  if (t === 'dark') return false;
+  return window.matchMedia?.('(prefers-color-scheme: light)').matches ?? false;
+}
+function renderThemeIcon() {
+  const light = currentThemeIsLight();
+  $('themeBtn').replaceChildren(svgIcon(light
+    ? ['M15.5 11.5A5.5 5.5 0 0 1 8.5 4.5a6.5 6.5 0 1 0 7 7z']
+    : ['M10 3v1.5M10 15.5V17M3 10h1.5M15.5 10H17M5 5l1.1 1.1M13.9 13.9L15 15M15 5l-1.1 1.1M6.1 13.9L5 15M10 6.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z']));
+  $('themeBtn').title = light ? 'Switch to dark theme' : 'Switch to light theme';
+}
+$('themeBtn').addEventListener('click', () => {
+  document.documentElement.setAttribute('data-theme', currentThemeIsLight() ? 'dark' : 'light');
+  renderThemeIcon();
+});
+window.matchMedia?.('(prefers-color-scheme: light)').addEventListener('change', renderThemeIcon);
+renderThemeIcon();
+
+// ---------- Body byte size indicator ----------
+const bodyBytes = s => new TextEncoder().encode(s).length;
+function updateBodySize() {
+  const n = bodyBytes($('body').value);
+  const elSize = $('bodySize');
+  elSize.textContent = n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B`;
+  elSize.className = 'size-tag num' + (n > 131072 ? ' over' : '');
+  elSize.title = n > 131072 ? 'Body exceeds the 128 KB Azure WAF inspection limit' : 'Request body size';
+}
+$('body').addEventListener('input', () => { $('bodyErr').textContent = ''; updateBodySize(); });
+updateBodySize();
+
+function setReqNotes(notes = []) {
+  const warns = notes.filter(n => n.warn);
+  const infos = notes.filter(n => !n.warn);
+  $('reqNotes').replaceChildren(
+    ...warns.map(n => el('div', { class: 'req-note is-warn' }, n.text)),
+    ...(infos.length ? [el('div', { class: 'req-note' }, infos.length === 1 ? infos[0].text : el('ul', {}, infos.map(n => el('li', {}, n.text))))] : [])
+  );
+}
+
+function ensureMethodOption(method) {
+  if (![...$('method').options].some(o => o.value === method)) $('method').append(el('option', {}, method));
+}
+
+// ---------- Status & Policies ----------
+async function loadStatus() {
+  try {
+    const s = await api('/api/status');
+    $('engineDot').className = 'dot ' + (s.engine ? 'ok' : 'bad');
+    $('engineText').textContent = s.engine ? 'engine ready' : 'engine offline';
+    $('site').textContent = s.policy?.report?.site ?? '—';
+    if (s.crs) $('crsTag').textContent = `CRS ${s.crs}`;
+    const pols = await api('/api/policies');
+    $('policySel').disabled = !pols.length;
+    $('policySel').replaceChildren(...pols.map(p =>
+      el('option', { value: p.id, ...(p.active ? { selected: '' } : {}) }, `${p.label}${p.active ? ' (active)' : ''}`)));
+    if (!pols.length) $('policySel').append(el('option', { value: '' }, 'none — import one'));
+    const curFilter = $('fPolicy').value;
+    $('fPolicy').replaceChildren(
+      el('option', { value: '' }, 'any'),
+      ...pols.map(p => el('option', { value: p.id, ...(String(p.id) === curFilter ? { selected: '' } : {}) }, p.label)));
+  } catch (e) { $('headerMsg').textContent = e.message; }
+}
+
+$('policySel').addEventListener('change', async e => {
+  if (!e.target.value) return;
+  if (!confirm('Switch the engine to this policy version? (restarts the engine)')) return loadStatus();
+  $('headerMsg').textContent = 'Activating…';
+  try {
+    await api('/api/policies/activate', { method: 'POST', body: JSON.stringify({ id: e.target.value }) });
+    $('headerMsg').textContent = 'Policy activated.';
+  } catch (err) { $('headerMsg').textContent = err.message; }
+  loadStatus();
+});
+
+$('importBtn').addEventListener('click', () => $('importFile').click());
+$('importFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  $('headerMsg').textContent = 'Importing and restarting engine…';
+  try {
+    const r = await api('/api/policies/import', { method: 'POST', body: await f.text() });
+    const rep = r.report;
+    $('headerMsg').textContent = `Imported ${r.label}: ${rep.disabledCount} rules disabled, ${rep.exclusions.length} exclusions, custom rules ${JSON.stringify(rep.customRules)}${rep.notes.length ? ' — ' + rep.notes.join(' ') : ''}`;
+  } catch (err) { $('headerMsg').textContent = err.message; }
+  e.target.value = '';
+  loadStatus();
+});
+
+// ---------- Format JSON & Run Test ----------
+function formatBodyJson() {
+  $('bodyErr').textContent = '';
+  try {
+    $('body').value = JSON.stringify(JSON.parse($('body').value), null, 2);
+    updateBodySize();
+  } catch (e) {
+    $('bodyErr').textContent = 'Not valid JSON: ' + e.message;
+  }
+}
+$('prettyBtn').addEventListener('click', formatBodyJson);
+
+let lastRequest = null;
+let selectedRequestId = null;
+
+async function runTest() {
+  $('testBtn').disabled = true;
+  $('bodyErr').textContent = '';
+  try {
+    lastRequest = { method: $('method').value, path: $('path').value, headers: $('headers').value, body: $('body').value };
+    const r = await api('/api/test', { method: 'POST', body: JSON.stringify({ ...lastRequest, label: $('label').value }) });
+    selectedRequestId = r.requestId ?? null;
+    const cut = alertCut && alertCut.body === $('body').value ? alertCut : null;
+    renderResult(r, cut);
+    loadHistory();
+  } catch (e) {
+    $('result').replaceChildren(
+      el('div', { class: 'panel-head' }, el('div', { class: 'panel-title' }, el('span', { class: 'step-badge' }, '2'), el('h2', {}, 'Verdict & Evidence'))),
+      el('p', { class: 'err' }, e.message));
+  } finally {
+    $('testBtn').disabled = false;
+  }
+}
+$('testBtn').addEventListener('click', runTest);
+
+// ---------- Result Rendering ----------
+const VERDICT = { block: 'WOULD BLOCK', pass: 'WOULD PASS', allowed: 'ALLOWED BY CUSTOM RULE' };
+const VERDICT_SUB = {
+  block: 'Anomaly score or forced block rule triggered — request would be blocked in production.',
+  pass: 'Below anomaly threshold and no block rule forced — request would pass.',
+  allowed: 'A matching custom Allow rule short-circuits managed rules in production.',
+  incomplete: 'The truncated body prefix passed, so a blocking trigger may sit in the omitted tail.'
+};
+const VERDICT_ICON = {
+  block: ['M12 3l7 3v5c0 5-3.5 8.8-7 10-3.5-1.2-7-5-7-10V6l7-3z', 'M9.5 9.5l5 5M14.5 9.5l-5 5'],
+  pass: ['M12 3l7 3v5c0 5-3.5 8.8-7 10-3.5-1.2-7-5-7-10V6l7-3z', 'M8.8 12.2l2.1 2.1 4.3-4.5'],
+  allowed: ['M12 3l7 3v5c0 5-3.5 8.8-7 10-3.5-1.2-7-5-7-10V6l7-3z', 'M8.8 12.2l2.1 2.1 4.3-4.5'],
+  incomplete: ['M12 4L3 19h18L12 4z', 'M12 10v4', 'M12 16.5h.01']
+};
+
+function renderResult(r, cut = null) {
+  const incomplete = Boolean(cut && r.verdict === 'pass');
+  const state = incomplete ? 'incomplete' : r.verdict;
+  const titleText = incomplete ? 'INCOMPLETE' : VERDICT[r.verdict] + (r.customDecision ? ` · ${r.customDecision.rule}` : '');
+  const thr = Math.max(r.threshold || 5, 1);
+  const pct = Math.min(100, Math.round((r.score / thr) * 100));
+
+  const out = [
+    el('div', { class: 'panel-head' },
+      el('div', { class: 'panel-title' }, el('span', { class: 'step-badge' }, '2'), el('h2', {}, 'Verdict & Evidence')),
+      r.sent ? el('span', { class: 'mono muted' }, `${r.sent.method} ${r.sent.path}`) : null)
+  ];
+
+  out.push(el('div', { class: `verdict-hero v-${state}` },
+    el('div', { class: 'verdict-main' },
+      el('div', { class: 'verdict-icon' }, svgIcon(VERDICT_ICON[state], '0 0 24 24')),
+      el('div', {},
+        el('div', { class: 'verdict-title' }, titleText),
+        el('div', { class: 'verdict-sub' }, VERDICT_SUB[state]),
+        el('div', { class: 'verdict-meta' },
+          el('span', { class: `chip ${r.confidence === 'low' ? 'matched' : r.confidence === 'medium' ? 'ambiguous' : ''}` }, `confidence: ${r.confidence}`),
+          el('span', { class: 'chip mono' }, r.policy.label)))),
+    el('div', { class: 'score-panel' },
+      el('div', { class: 'score-readout' }, String(r.score), el('span', { class: 'score-thr' }, ` / ${r.threshold}`)),
+      el('div', { class: 'score-lbl' }, 'score / threshold'),
+      el('div', { class: 'score-bar', title: `Anomaly score ${r.score} vs threshold ${r.threshold}` },
+        el('div', { class: 'score-fill', style: `width:${pct}%` })))));
+
+  if (r.customDecision?.action === 'Allow' && r.managedWouldBlock) {
+    out.push(el('p', { class: 'note' }, 'Managed rules would have blocked this, but the Allow rule skips them in prod.'));
+  }
+  if (cut) {
+    out.push(el('p', { class: 'note warn' }, incomplete
+      ? `The alert only carried the first ${cut.kb} KB of this body, and that part passes. The part that prod blocked is probably in the rest, which the alert didn't include. Ask the user what they entered, or reproduce the request (Copy as cURL) and paste it here.`
+      : `The alert only carried the first ${cut.kb} KB of this body. The rules above already fire on that part; the rest wasn't checked.`));
+  }
+  for (const n of r.notes) out.push(el('p', { class: 'note' }, n));
+
+  out.push(el('div', { class: 'sec-head' },
+    el('h3', { style: 'margin:0' }, 'Managed rules matched'),
+    el('span', { class: 'count-pill' }, String(r.managed.length))));
+
+  if (!r.managed.length) {
+    out.push(el('p', { class: 'muted' }, 'None.'));
+  } else {
+    out.push(el('div', { class: 'rule-list' }, r.managed.map(m => renderRuleCard(r, m))));
+  }
+
+  const interesting = r.custom.filter(c => ['matched', 'ambiguous', 'unknown', 'regexError'].includes(c.status));
+  const counts = r.custom.reduce((a, c) => (a[c.status] = (a[c.status] || 0) + 1, a), {});
+  out.push(el('div', { class: 'sec-head' },
+    el('h3', { style: 'margin:0' }, 'Custom rules'),
+    el('span', { class: 'count-pill' }, String(interesting.length))));
+  out.push(interesting.length
+    ? el('div', { class: 'custom-list' }, interesting.map(c =>
+        el('div', { class: 'custom-item' },
+          el('span', { class: `chip ${c.status}` }, c.status),
+          ` ${c.priority} ${c.name} → ${c.action}`,
+          c.detail ? el('div', { class: 'muted', style: 'margin-top:3px' }, c.detail) : null)))
+    : el('p', { class: 'muted' }, 'No custom rule matched.'));
+  out.push(el('p', { class: 'muted' },
+    `Not matched ${counts.notMatched || 0} · for other hosts ${counts.otherHost || 0} · rate limits ${counts.rateLimit || 0} · client IP/geo ${counts.clientDependent || 0} · disabled ${counts.disabled || 0} · skipped after decision ${counts.skipped || 0}`));
+
+  out.push(el('details', { class: 'fidelity' },
+    el('summary', {}, 'Not evaluated & fidelity notes'),
+    el('ul', {}, [...r.notEvaluated,
+      'Local engine is ModSecurity 2.9 running OWASP CRS 3.2.3; Azure runs CRS 3.2 on its own engine, so edge cases can differ.',
+      'Exclusion selectors are matched case-insensitively and regardless of array position (assumption).',
+      'Custom-rule string matches are case-sensitive by default; "ambiguous" shows the other reading.'].map(t => el('li', {}, t))),
+    el('p', { class: 'muted mono' }, 'Sent: ' + r.sent.method + ' ' + r.sent.path)));
+
+  $('result').replaceChildren(...out);
+}
+
+function renderRuleCard(r, m) {
+  const isLog = m.score === 0 && !m.general;
+  const safeLink = m.link && /^https?:\/\//.test(m.link) ? m.link : null;
+  const outEl = el('div', { class: 'fixesOut' });
+  const scoreBadge = m.general ? 'General block' : `+${m.score} score`;
+
+  return el('article', { class: 'rule-card' + (isLog ? ' is-log' : '') },
+    el('div', { class: 'rule-top' },
+      el('div', { class: 'rule-id-group' },
+        safeLink
+          ? el('a', { class: 'rule-id', href: safeLink, target: '_blank', rel: 'noopener noreferrer' }, m.id, ' ↗')
+          : el('span', { class: 'rule-id' }, m.id),
+        m.group ? el('span', { class: 'chip mono' }, m.group) : null,
+        m.severity ? el('span', { class: 'chip' }, m.severity + (m.pl ? ` · PL${m.pl}` : '')) : null,
+        m.localOnly ? el('span', { class: 'chip ambiguous' }, 'local engine only — not counted') : null,
+        m.override ? el('span', { class: 'chip ambiguous' }, `Azure override: ${m.override}`) : null),
+      el('span', { class: 'rule-score num' }, scoreBadge)),
+    el('div', { class: 'rule-msg' }, m.msg),
+    el('div', { class: 'rule-kv' },
+      el('div', { class: 'kv-k' }, 'Variable'),
+      el('div', {},
+        el('code', { class: 'target-var' }, m.variable || '—'),
+        m.selector && m.selector !== m.variable.slice(5)
+          ? el('div', { class: 'muted', style: 'margin-top:3px' }, 'Azure: ', el('code', {}, m.selector))
+          : null),
+      el('div', { class: 'kv-k' }, 'Matched'),
+      el('div', { class: 'match-well mono' }, highlight(m))),
+    whatIf(r, m),
+    (m.matched || m.selector)
+      ? el('div', { class: 'rule-actions' },
+          m.matched ? el('button', { type: 'button', class: 'btn-sm', onclick: e => tryFixes(e, m, outEl) }, 'Try fixes') : null,
+          m.selector ? el('button', { type: 'button', class: 'btn-sm', onclick: e => copyExclusion(e, m) }, 'Copy exclusion ask') : null)
+      : null,
+    outEl);
+}
+
+// Field value with the exact matched text marked.
+function highlight(m) {
+  if (m.value == null || !m.matched || !m.value.includes(m.matched)) return el('span', {}, m.data);
+  const i = m.value.indexOf(m.matched);
+  const clip = s => (s.length > 120 ? '…' + s.slice(-120) : s);
+  return el('span', {}, clip(m.value.slice(0, i)), el('mark', {}, m.matched.replace(/\n/g, '⏎\n')), m.value.slice(i + m.matched.length, i + m.matched.length + 120));
+}
+
+// What happens if DevSecOps excluded this field from the rules it trips?
+function whatIf(r, m) {
+  if (!m.selector || r.verdict !== 'block' || r.customDecision) return null;
+  const onField = r.managed.filter(x => x.variable === m.variable);
+  const rest = r.score - onField.reduce((s, x) => s + x.score, 0);
+  const pass = rest < r.threshold && !r.managed.some(x => x.general && x.variable !== m.variable);
+  return el('div', { class: 'what-if' },
+    `What-if: if "${m.selector}" were excluded from ${[...new Set(onField.map(x => x.id))].join(', ')}: score ${rest} → `,
+    el('span', { class: pass ? 'ok' : 'bad' }, pass ? 'would pass' : 'still blocked by other fields'));
+}
+
+async function tryFixes(e, m, outEl) {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  outEl.replaceChildren(el('span', { class: 'muted' }, 'Testing variants…'));
+  try {
+    const d = await api('/api/explain', {
+      method: 'POST',
+      body: JSON.stringify({ request: lastRequest, matched: m.matched, ruleId: m.id, variable: m.variable })
+    });
+    outEl.replaceChildren(
+      el('ul', { class: 'fixes' }, d.results.map(v => el('li', {},
+        el('span', { class: v.stillFires ? 'bad' : 'ok' }, v.stillFires ? '✗ ' : '✓ '),
+        `${v.label}: `,
+        el('code', {}, JSON.stringify(v.to)),
+        ' — ',
+        v.stillFires ? `${m.id} still fires` : `${m.id} cleared on this field`,
+        ` (whole request: ${v.verdict})`))),
+      ...(d.note ? [el('div', { class: 'note', style: 'margin-top:6px' }, d.note)] : []));
+  } catch (err) {
+    outEl.replaceChildren(el('span', { class: 'err' }, err.message));
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function copyExclusion(e, m) {
+  const btn = e.currentTarget;
+  const text = `Please add a WAF exclusion on prod-waf-policy-ipex: RequestArgNames Equals "${m.selector}" for rule ${m.id} (${m.group}: ${m.msg}).`;
+  navigator.clipboard.writeText(text).then(() => {
+    btn.textContent = 'Copied';
+    setTimeout(() => { btn.textContent = 'Copy exclusion ask'; }, 1500);
+  });
+}
+
+// ---------- History ----------
+async function loadHistory() {
+  const qs = new URLSearchParams();
+  for (const [k, id] of [['family', 'fFamily'], ['verdict', 'fVerdict'], ['endpoint', 'fEndpoint'], ['policy', 'fPolicy'], ['from', 'fFrom'], ['to', 'fTo'], ['q', 'fQ']]) {
+    if ($(id).value) qs.set(k, $(id).value);
+  }
+  const h = await api('/api/history?' + qs);
+  const current = $('fEndpoint').value;
+  $('fEndpoint').replaceChildren(
+    el('option', { value: '' }, 'any'),
+    ...h.endpoints.map(ep => el('option', { value: ep, ...(ep === current ? { selected: '' } : {}) }, ep)));
+  $('histCount').textContent = String(h.rows.length);
+  $('histBody').replaceChildren(...h.rows.map(r => el('tr', {
+    class: 'click' + (r.requestId === selectedRequestId ? ' is-selected' : ''),
+    onclick: () => loadItem(r.requestId)
+  },
+    el('td', { class: 'muted mono num', style: 'white-space:nowrap' }, r.created_at.replace('T', ' ').slice(0, 16)),
+    el('td', {}, el('span', { class: 'method-tag' }, r.method)),
+    el('td', { class: 'mono' }, r.endpoint),
+    el('td', {}, el('span', { class: `vbadge vb-${r.verdict}` }, r.verdict)),
+    el('td', { class: 'mono num' }, r.score),
+    el('td', {}, r.rules.map(x => el('span', { class: 'chip mono' }, x))),
+    el('td', { class: 'preview-cell' },
+      r.label ? el('span', { class: 'preview-label' }, r.label) : null,
+      el('span', { class: 'mono muted' }, r.bodyPreview)),
+    el('td', { style: 'text-align:right' }, el('button', {
+      type: 'button',
+      class: 'danger-ghost',
+      title: 'Delete entry',
+      'aria-label': 'Delete entry',
+      onclick: async ev => {
+        ev.stopPropagation();
+        if (confirm('Delete this entry?')) {
+          await api('/api/history?id=' + r.requestId, { method: 'DELETE' });
+          if (selectedRequestId === r.requestId) selectedRequestId = null;
+          loadHistory();
+        }
+      }
+    }, '✕')))));
+  if (!h.rows.length) $('histBody').append(el('tr', {}, el('td', { colspan: 8, class: 'muted' }, 'Nothing yet.')));
+}
+
+async function loadItem(id) {
+  const { request, result } = await api('/api/history/item?id=' + id);
+  ensureMethodOption(request.method);
+  $('method').value = request.method;
+  $('path').value = request.path;
+  $('body').value = request.body;
+  $('label').value = request.label || '';
+  $('headers').value = Object.entries(request.headers).map(([k, v]) => `${k}: ${v}`).join('\n');
+  $('bodyErr').textContent = '';
+  alertCut = null;
+  setReqNotes([]);
+  updateBodySize();
+  selectedRequestId = id;
+  lastRequest = { method: request.method, path: request.path, headers: request.headers, body: request.body };
+  renderResult({ ...result, sent: { method: request.method, path: request.path } });
+  loadHistory();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+$('filterBtn').addEventListener('click', loadHistory);
+for (const id of ['fFamily', 'fVerdict', 'fEndpoint', 'fPolicy']) $(id).addEventListener('change', loadHistory);
+$('fQ').addEventListener('keydown', e => e.key === 'Enter' && loadHistory());
+$('clearFiltersBtn').addEventListener('click', () => {
+  for (const id of ['fFamily', 'fVerdict', 'fEndpoint', 'fPolicy', 'fFrom', 'fTo', 'fQ']) $(id).value = '';
+  loadHistory();
+});
+
+$('purgeBtn').addEventListener('click', async () => {
+  const d = $('purgeDays').value;
+  if (!confirm(`Delete all history not tested in the last ${d} days?`)) return;
+  const r = await api('/api/history?olderThanDays=' + d, { method: 'DELETE' });
+  $('histMsg').textContent = `Deleted ${r.deleted} entries.`;
+  loadHistory();
+});
+
+$('rerunBtn').addEventListener('click', async () => {
+  $('rerunBtn').disabled = true;
+  $('diff').replaceChildren(el('p', { class: 'muted', style: 'margin:0' }, 'Re-running…'));
+  try {
+    const r = await api('/api/rerun', { method: 'POST' });
+    const out = [el('h3', { style: 'margin:0 0 8px' }, `Re-ran ${r.count} requests against policy ${r.newPolicy}`)];
+    if (r.oldPolicy) {
+      const d = await api(`/api/diff?new=${r.newPolicy}&old=${r.oldPolicy}`);
+      for (const [title, list] of [['Newly blocked', d.newlyBlocked], ['Newly passing', d.newlyPassing], ['Same verdict, different rules', d.rulesChanged]]) {
+        out.push(el('p', { style: 'margin:8px 0 4px' }, el('b', {}, `${title} (${list.length})`)));
+        if (list.length) {
+          out.push(el('ul', {}, list.map(i => el('li', {
+            class: 'mono diff-link',
+            title: 'Click to open in workbench',
+            onclick: () => i.requestId && loadItem(i.requestId)
+          }, `${i.method} ${i.path} ${i.label || ''} — ${i.from} → ${i.to}; rules ${i.before.join(',') || '–'} → ${i.after.join(',') || '–'}`))));
+        }
+      }
+      out.push(el('p', { class: 'muted', style: 'margin:8px 0 0' }, `Compared with policy ${r.oldPolicy} (the previous import). Requests never tested under it are not listed.`));
+    } else {
+      out.push(el('p', { class: 'muted', style: 'margin:0' }, 'Only one policy imported, nothing to compare.'));
+    }
+    $('diff').replaceChildren(...out);
+  } catch (e) {
+    $('diff').replaceChildren(el('p', { class: 'err', style: 'margin:0' }, e.message));
+  } finally {
+    $('rerunBtn').disabled = false;
+    loadHistory();
+  }
+});
+
+// ---------- Paste cURL (Chrome "Copy as cURL (bash)") ----------
+function shellWords(src) {
+  const words = []; let cur = null; let i = 0;
+  const push = c => { cur = (cur ?? '') + c; };
+  const ansi = { n: '\n', t: '\t', r: '\r', '\\': '\\', "'": "'", '"': '"', a: '\x07', b: '\b', e: '\x1b', f: '\f', v: '\v', 0: '\0' };
+  while (i < src.length) {
+    const c = src[i];
+    if (c === '\\' && (src[i + 1] === '\n' || src[i + 1] === '\r')) { i += src[i + 1] === '\r' ? 3 : 2; continue; }
+    if (/\s/.test(c)) { if (cur !== null) { words.push(cur); cur = null; } i++; continue; }
+    if (c === "'") { const j = src.indexOf("'", i + 1); if (j < 0) throw new Error('Unclosed quote'); push(src.slice(i + 1, j)); i = j + 1; continue; }
+    if (c === '$' && src[i + 1] === "'") {
+      i += 2; let s = '';
+      while (i < src.length && src[i] !== "'") {
+        if (src[i] === '\\') {
+          const n = src[i + 1];
+          if (n === 'x') { s += String.fromCharCode(parseInt(src.slice(i + 2, i + 4), 16)); i += 4; continue; }
+          if (n === 'u') { s += String.fromCharCode(parseInt(src.slice(i + 2, i + 6), 16)); i += 6; continue; }
+          s += ansi[n] ?? n; i += 2; continue;
+        }
+        s += src[i++];
+      }
+      push(s); i++; continue;
+    }
+    if (c === '"') {
+      i++; let s = '';
+      while (i < src.length && src[i] !== '"') { if (src[i] === '\\' && '"\\$`\n'.includes(src[i + 1])) { s += src[i + 1]; i += 2; } else s += src[i++]; }
+      push(s); i++; continue;
+    }
+    if (c === '\\') { push(src[i + 1] ?? ''); i += 2; continue; }
+    push(c); i++;
+  }
+  if (cur !== null) words.push(cur);
+  return words;
+}
+
+function parseCurl(text) {
+  const w = shellWords(text.trim());
+  if (w[0] !== 'curl') throw new Error('Expected a command starting with curl (use "Copy as cURL (bash)").');
+  let url = '', method = '', body = ''; const headers = [];
+  for (let i = 1; i < w.length; i++) {
+    const a = w[i];
+    if (a === '-H' || a === '--header') headers.push(w[++i]);
+    else if (a === '-X' || a === '--request') method = w[++i];
+    else if (['-d', '--data', '--data-raw', '--data-binary', '--data-ascii'].includes(a)) body += (body ? '&' : '') + w[++i];
+    else if (a === '-b' || a === '--cookie') headers.push('cookie: ' + w[++i]);
+    else if (a === '-A' || a === '--user-agent') headers.push('user-agent: ' + w[++i]);
+    else if (a === '--url') url = w[++i];
+    else if (a.startsWith('-')) { if (['-u', '--user', '-e', '--referer', '-o', '--output'].includes(a)) i++; }
+    else if (!url) url = a;
+  }
+  if (!url) throw new Error('No URL found.');
+  return { method: (method || (body ? 'POST' : 'GET')).toUpperCase(), url, headers: headers.join('\n'), body };
+}
+
+$('curlBtn').addEventListener('click', () => { $('curlErr').textContent = ''; $('curlDlg').showModal(); $('curlText').focus(); });
+$('curlCancel').addEventListener('click', () => $('curlDlg').close());
+$('curlOk').addEventListener('click', () => {
+  try {
+    const r = parseCurl($('curlText').value);
+    ensureMethodOption(r.method);
+    $('method').value = r.method;
+    $('path').value = r.url;
+    $('headers').value = r.headers;
+    $('label').value = '';
+    try { $('body').value = r.body ? JSON.stringify(JSON.parse(r.body), null, 2) : ''; } catch { $('body').value = r.body; }
+    $('bodyErr').textContent = '';
+    alertCut = null;
+    setReqNotes([]);
+    updateBodySize();
+    $('curlText').value = '';
+    $('curlDlg').close();
+  } catch (e) { $('curlErr').textContent = e.message; }
+});
+
+// ---------- Paste from a Slack WAF alert ----------
+/**
+ * Closes a JSON text that was cut off (alerts keep only the first part of large bodies), so the fields that
+ * did arrive are tested as JSON fields. Keeps a cut string value; drops a cut key. Returns null if it can't.
+ */
+function closeJsonPrefix(text) {
+  const stack = []; const commas = []; let inStr = false, esc = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === '{' || c === '[') stack.push(c === '{' ? '}' : ']');
+    else if (c === '}' || c === ']') stack.pop();
+    else if (c === ',') commas.push([i, stack.slice()]);
+  }
+  const close = st => st.slice().reverse().join('');
+  const tries = [];
+  let t = text;
+  if (inStr) { if (esc) t = t.slice(0, -1); t += '"'; }
+  t = t.replace(/\s+$/, '');
+  if (t.endsWith(':')) t += 'null';
+  tries.push(t.replace(/,$/, '') + close(stack));
+  for (let k = commas.length - 1; k >= 0 && k >= commas.length - 3; k--) tries.push(text.slice(0, commas[k][0]) + close(commas[k][1]));
+  for (const c of tries) { try { JSON.parse(c); return c; } catch { /* next */ } }
+  return null;
+}
+
+let alertCut = null; // { body, kb } while the form holds a cut-off alert body
+
+/** The body as the client sent it. Unwraps bodies that were JSON-stringified (once or more) before sending. */
+function alertBody(p) {
+  let b = p.truncated ? p.bodyPrefix : p.body;
+  for (let i = 0; i < 3 && typeof b === 'string'; i++) {
+    try { const x = JSON.parse(b); if (x !== null && (typeof x === 'object' || typeof x === 'string')) b = x; else break; } catch { break; }
+  }
+  if (b === null || b === undefined) return '';
+  return typeof b === 'string' ? b : JSON.stringify(b, null, 2);
+}
+
+/** Decrypted output pasted as text: may include the "key id:" line, Slack fences, or be an escaped copy ({\"method\":...}). */
+function parseDecrypted(text) {
+  let t = text.replace(/```/g, '').trim();
+  if (t.includes('\\"')) {
+    // Escaped copy: unescape once. A normal output with a stringified body fails this parse and is left as is.
+    try { const u = JSON.parse(t.startsWith('"') ? t : `"${t}"`); if (typeof u === 'string') t = u; } catch { /* not an escaped copy */ }
+  }
+  const a = t.indexOf('{'), z = t.lastIndexOf('}');
+  if (a < 0 || z < a) throw new Error('No JSON found. Paste the encrypted code blocks or the decrypted output.');
+  let p;
+  try { p = JSON.parse(t.slice(a, z + 1)); } catch { throw new Error('Not valid JSON. Paste the whole decrypted output.'); }
+  if (!p || !p.method || !p.url) throw new Error('This JSON has no method and url. Paste the decrypted output, not the request body alone.');
+  return p;
+}
+
+async function fillFromAlert(text) {
+  let p, kid = null;
+  if (/\{\s*"v"\s*:\s*\d/.test(text.replace(/\s/g, ''))) ({ payload: p, kid } = await api('/api/alert/decrypt', { method: 'POST', body: JSON.stringify({ text }) }));
+  else p = parseDecrypted(text);
+  const method = String(p.method).toUpperCase();
+  ensureMethodOption(method);
+  let body = alertBody(p);
+  alertCut = null;
+  if (p.truncated) {
+    const kb = (String(p.bodyPrefix ?? body).length / 1024).toFixed(1);
+    const closed = closeJsonPrefix(body);
+    if (closed) { try { body = JSON.stringify(JSON.parse(closed), null, 2); } catch { body = closed; } }
+    alertCut = { body, kb };
+  }
+  $('method').value = method;
+  $('path').value = p.url;
+  $('headers').value = DEFAULT_HEADERS;
+  $('body').value = body;
+  $('bodyErr').textContent = '';
+  updateBodySize();
+  $('label').value = `slack alert ${new Date().toISOString().slice(0, 16).replace('T', ' ')}${p.truncated ? ' (body cut)' : ''}`;
+  const notes = [{ text: kid ? `Decrypted with key ${kid}.` : 'Filled from decrypted output.' }];
+  if (p.truncated) notes.push({ warn: true, text: `The alert only has the first ${alertCut.kb} KB of the body; the rest was not sent and can't be tested.` });
+  const omitted = (body.match(/\[(?:data:[^,\]]+|base64), \d+ chars\]/g) ?? []).length;
+  if (omitted) notes.push({ text: `${omitted} large base64 value(s) (files, images, tokens) were replaced by placeholders to fit the alert; WAF rules practically never fire on base64.` });
+  notes.push({ text: 'Headers are not in the alert; the default browser headers are used.' });
+  setReqNotes(notes);
+}
+
+async function alertSubmit(andTest) {
+  $('alertErr').textContent = '';
+  try {
+    await fillFromAlert($('alertText').value);
+    $('alertText').value = '';
+    $('alertDlg').close();
+    if (andTest) $('testBtn').click();
+  } catch (e) { $('alertErr').textContent = e.message || 'Could not read that. Paste the encrypted code blocks or the decrypted output.'; }
+}
+
+$('alertBtn').addEventListener('click', async () => {
+  $('alertErr').textContent = '';
+  $('alertKeyMsg').textContent = '';
+  $('alertDlg').showModal();
+  $('alertText').focus();
+  try {
+    const s = await api('/api/status');
+    $('alertKeyMsg').textContent = s.alertKey
+      ? 'Private key found: encrypted payloads can be pasted directly.'
+      : 'No private key found (../Keys/waf-alert-private.pem or WAF_ALERT_KEY), so only decrypted output can be pasted.';
+  } catch { /* status is informational */ }
+});
+$('alertCancel').addEventListener('click', () => $('alertDlg').close());
+$('alertOk').addEventListener('click', () => alertSubmit(false));
+$('alertTest').addEventListener('click', () => alertSubmit(true));
+
+// ---------- Batch test a HAR file ----------
+$('harBtn').addEventListener('click', () => $('harFile').click());
+$('harFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  e.target.value = '';
+  let entries;
+  try { entries = JSON.parse(await f.text()).log.entries; } catch { return alert('Not a HAR file.'); }
+  const reqs = entries
+    .filter(x => /^https?:/.test(x.request.url) && (x._resourceType ? ['xhr', 'fetch'].includes(x._resourceType) : /\/api\//.test(x.request.url)))
+    .map(x => {
+      const u = new URL(x.request.url);
+      return {
+        method: x.request.method,
+        path: u.pathname + u.search,
+        body: x.request.postData?.text ?? '',
+        headers: Object.fromEntries(x.request.headers.filter(h => !h.name.startsWith(':')).map(h => [h.name, h.value]))
+      };
+    });
+  if (!reqs.length) return alert('No XHR/fetch requests found in this HAR.');
+  if (!confirm(`Test ${reqs.length} API requests from ${f.name} against the active policy? They will be saved in history with the label "HAR: ${f.name}".`)) return;
+
+  const head = el('div', { class: 'panel-head' },
+    el('div', { class: 'panel-title' }, el('span', { class: 'step-badge' }, '2'), el('h2', {}, `Batch result · ${f.name}`)));
+  $('result').replaceChildren(head, el('p', { class: 'muted' }, `Testing ${reqs.length} requests…`));
+
+  try {
+    const d = await api('/api/batch', { method: 'POST', body: JSON.stringify({ label: 'HAR: ' + f.name, requests: reqs }) });
+    const blocked = d.results.filter(r => r.verdict === 'block');
+    $('result').replaceChildren(
+      head,
+      el('div', { class: `batch-banner ${blocked.length ? 'has-block' : 'all-pass'}` },
+        el('strong', {}, `${blocked.length} of ${d.results.length} would be blocked`),
+        el('span', { class: 'muted' }, 'Click any row to inspect')),
+      el('div', { class: 'table-wrap' },
+        el('table', {},
+          el('thead', {}, el('tr', {}, ['Verdict', 'Method', 'Path', 'Rules'].map(h => el('th', {}, h)))),
+          el('tbody', {}, [...blocked, ...d.results.filter(r => r.verdict !== 'block')].map(r => el('tr', {
+            class: r.requestId ? 'click' : '',
+            onclick: () => r.requestId && loadItem(r.requestId)
+          },
+            el('td', {}, r.error ? el('span', { class: 'err' }, r.error) : el('span', { class: `vbadge vb-${r.verdict}` }, r.verdict)),
+            el('td', {}, el('span', { class: 'method-tag' }, r.method)),
+            el('td', { class: 'mono' }, r.path),
+            el('td', {}, (r.rules ?? []).map(x => el('span', { class: 'chip mono' }, x)))))))),
+      el('p', { class: 'muted', style: 'margin-top:8px' }, 'Click a row to open it. Cookie and Authorization values were masked.'));
+    loadHistory();
+  } catch (err) {
+    $('result').replaceChildren(head, el('p', { class: 'err' }, err.message));
+  }
+});
+
+// ---------- Compare policy versions ----------
+$('compareBtn').addEventListener('click', async () => {
+  const pols = await api('/api/policies');
+  const opts = sel => pols.map((p, i) => el('option', { value: p.id, ...(i === sel ? { selected: '' } : {}) }, p.label));
+  $('cmpA').replaceChildren(...opts(Math.min(1, pols.length - 1)));
+  $('cmpB').replaceChildren(...opts(0));
+  $('cmpOut').replaceChildren(pols.length < 2 ? el('p', { class: 'muted', style: 'margin:0' }, 'Import at least two policy exports to compare them.') : '');
+  $('cmpDlg').showModal();
+});
+$('cmpClose').addEventListener('click', () => $('cmpDlg').close());
+$('cmpRun').addEventListener('click', async () => {
+  try {
+    const d = await api(`/api/policies/diff?a=${$('cmpA').value}&b=${$('cmpB').value}`);
+    const sections = [
+      ['Managed rules newly disabled', d.rulesDisabled],
+      ['Managed rules re-enabled', d.rulesEnabled],
+      ['Exclusions added', d.exclusionsAdded],
+      ['Exclusions removed', d.exclusionsRemoved],
+      ['Exclusions changed', d.exclusionsChanged],
+      ['Custom rules added', d.customAdded],
+      ['Custom rules removed', d.customRemoved],
+      ['Custom rules changed', d.customChanged],
+      ['Settings changed', d.settingsChanged]
+    ];
+    const any = sections.some(([, l]) => l.length);
+    $('cmpOut').replaceChildren(
+      ...(any
+        ? sections.filter(([, l]) => l.length).map(([t, l]) =>
+            el('div', { class: 'cmp-section' },
+              el('p', { style: 'margin:0 0 4px' }, el('b', {}, `${t} (${l.length})`)),
+              el('ul', {}, l.map(x => el('li', { class: 'mono' }, x)))))
+        : [el('p', { class: 'muted', style: 'margin:0' }, 'No differences.')]),
+      el('p', { class: 'muted', style: 'margin:8px 0 0' }, 'To see the effect on saved requests: activate the newer policy and press "Re-run history".'));
+  } catch (e) { $('cmpOut').replaceChildren(el('p', { class: 'err', style: 'margin:0' }, e.message)); }
+});
+
+// ---------- Keyboard shortcut: Cmd/Ctrl + Enter ----------
+document.addEventListener('keydown', e => {
+  if (!(e.metaKey || e.ctrlKey) || e.key !== 'Enter') return;
+  if ($('alertDlg').open) { e.preventDefault(); alertSubmit(true); return; }
+  if ($('curlDlg').open) { e.preventDefault(); $('curlOk').click(); return; }
+  if ($('cmpDlg').open) return;
+  e.preventDefault();
+  if (!$('testBtn').disabled) $('testBtn').click();
+});
+
+loadStatus();
+loadHistory();
+</script>
+</body>
+</html>

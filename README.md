@@ -11,6 +11,15 @@ Everything runs on `127.0.0.1`. Payloads never leave your machine.
 Requirements: Docker (Colima or Docker Desktop) and Node 24+. There are no npm dependencies.
 
 ```bash
+git clone https://github.com/selise-saiful-islam/waf-tester.git
+cd waf-tester
+```
+
+Two things are not in the repo. Ask the repo owner for them:
+- **The policy export:** the Azure WAF policy JSON. It holds subscription IDs and IP allow-lists, so it's shared outside git. Import it once the tester is running (see below).
+- **The alert private key:** only needed to decrypt Slack WAF alerts. Save it as `../Keys/waf-alert-private.pem` (next to this folder), or start with `WAF_ALERT_KEY=/path/key.pem npm start`. Set `chmod 600` on it, and never commit it or post it anywhere.
+
+```bash
 npm start                     # UI + API on http://127.0.0.1:7932; starts the ModSecurity engine (127.0.0.1:8932) if it isn't running
 ```
 

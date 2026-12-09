@@ -46,7 +46,10 @@ Legitimate user input is sometimes blocked, for example `Partner & more details`
 - **The private key** (`../Keys/waf-alert-private.pem`) never goes into a repo, Slack, Jira or a prompt.
 - **The tester is local-only.** It listens on `127.0.0.1`, and the Host-header guard in `server.js` must stay (it stops DNS rebinding). The UI must not load external resources (CDN, fonts).
 - **No npm dependencies.** Use Node 24 built-ins only (`node:sqlite`, `node:test`, `node:crypto`).
-- **Git:** this folder is a git repo with **nothing committed yet**, and has no remote. Commit or push only when the user asks. Never add Claude attribution to commits.
+- **Git:** the remote is the private repo https://github.com/selise-saiful-islam/waf-tester, owned by the user's office personal account, not the company org.
+  - The user's default `gh` account is the personal one. This folder sets `credential.https://github.com.username selise-saiful-islam`, so git push and pull already use the office account.
+  - For `gh` commands, prefix `GH_TOKEN=$(gh auth token --user selise-saiful-islam)`.
+  - Commit or push only when the user asks. Never add Claude attribution to commits.
 - **Frontend repo rules** (`../l3-angular-ipex-business/AGENTS.md`, `GUARDRAILS.md`):
   - Branch as `sprint-{n}/{TICKET}`; never commit to `main-aks`; never force-push.
   - Jira is write-only: post the PR URL only, never read issues or comments.

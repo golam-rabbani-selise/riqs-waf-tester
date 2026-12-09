@@ -8,15 +8,9 @@ Background is in `CLAUDE.md`. Last updated 2026-12-08.
   - FE #2110 is already merged, so this needs a **new small PR**: cherry-pick the commit onto a fresh branch from `main-aks`.
   - It changes only `scripts/decrypt-waf-payload.mjs`, a developer script, so nothing in the app changes. Merging to `main-aks` may still trigger a build, so do it on a deploy day.
   - Until it's merged, use the tester's **Paste from alert…**, or put each code block on its own line before running the script.
-- [ ] **Share the tester as a private repo** (decided 2026-12-08). Nothing is committed yet.
-  - [ ] Ask the user which GitHub org the repo goes in and what to call it, and who gets access.
-  - [ ] Before the first commit, run `git add -n .` and check that nothing under `data/` is listed. Also check the files for real hosts, IPs, subscription IDs and payloads. A dry run on 2026-12-08 was clean: source, docs, tests and the CRS rules only.
-  - [ ] In the README, add onboarding for teammates:
-    - clone the repo, then `npm start`;
-    - Colima or Docker;
-    - where to put the private key (`../Keys/` or `WAF_ALERT_KEY`);
-    - importing the policy export (shared outside git, since it holds subscription IDs and IP lists).
-  - [ ] Key distribution: put the key in a restricted password-manager vault, and rotate it when someone with access leaves (new key pair, new key ID, FE environment change).
+- [x] **Share the tester as a private repo.** Published 2026-12-09 as https://github.com/selise-saiful-islam/waf-tester (private, under the office personal account, not the company org). The dry run before the first commit was clean: source, docs, tests and the CRS rules only.
+- [ ] **Invite colleagues** (Settings → Collaborators, or `gh api -X PUT repos/selise-saiful-islam/waf-tester/collaborators/<user>`). On a personal-account repo, every collaborator can push. Ask the user for the usernames.
+- [ ] **Key distribution:** put the private key in a restricted password-manager vault, and rotate it when someone with access leaves (new key pair, new key ID, FE environment change).
 
 ## Stop missing WAF alerts in Slack
 

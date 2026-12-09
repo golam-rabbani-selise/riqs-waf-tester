@@ -9,7 +9,7 @@ Background is in `CLAUDE.md`. Last updated 2026-12-08.
   - It changes only `scripts/decrypt-waf-payload.mjs`, a developer script, so nothing in the app changes. Merging to `main-aks` may still trigger a build, so do it on a deploy day.
   - Until it's merged, use the tester's **Paste from alert…**, or put each code block on its own line before running the script.
 - [x] **Share the tester as a private repo.** Published 2026-12-09 as https://github.com/selise-saiful-islam/waf-tester (private, under the office personal account, not the company org). The dry run before the first commit was clean: source, docs, tests and the CRS rules only.
-- [ ] **Invite colleagues** (Settings → Collaborators, or `gh api -X PUT repos/selise-saiful-islam/waf-tester/collaborators/<user>`). On a personal-account repo, every collaborator can push. Ask the user for the usernames.
+- [ ] **Invite colleagues.** Invited so far: `seliseshakilrana` (2026-12-09, write). To add more: Settings → Collaborators, or `gh api -X PUT repos/selise-saiful-islam/waf-tester/collaborators/<user>`). On a personal-account repo, every collaborator can push. Ask the user for the usernames.
 - [ ] **Key distribution:** put the private key in a restricted password-manager vault, and rotate it when someone with access leaves (new key pair, new key ID, FE environment change).
 
 ## Stop missing WAF alerts in Slack

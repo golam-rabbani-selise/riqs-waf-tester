@@ -4,12 +4,9 @@ Background is in `CLAUDE.md`. Last updated 2026-12-08.
 
 ## Open loose ends
 
-- [ ] **Push the decrypt-script fix (frontend).** Commit `74bc747ac` ("stitch WAF alert chunks that Slack copied without a line break between them") is on local branch `sprint-111/IPEXAUDIT-2238`, one commit ahead of origin, in worktree `../l3-angular-ipex-business/.claude/worktrees/agent-a742a6ef3b291919d`.
-  - FE #2110 is already merged, so this needs a **new small PR**: cherry-pick the commit onto a fresh branch from `main-aks`.
-  - It changes only `scripts/decrypt-waf-payload.mjs`, a developer script, so nothing in the app changes. Merging to `main-aks` may still trigger a build, so do it on a deploy day.
-  - Until it's merged, use the tester's **Paste from alert…**, or put each code block on its own line before running the script.
+- [x] **Decrypt-script fix (frontend): dropped 2026-12-09.** FE #2114 was closed unmerged. The tester's **Paste from alert…** is the main way to decrypt alerts, and it already handles chunks that Slack copied with no separator. The frontend's `scripts/decrypt-waf-payload.mjs` still doesn't: with that script, put each code block on its own line. The unpushed fix is commit `74bc747ac` on the local branch `sprint-111/IPEXAUDIT-2238` if it's ever wanted.
 - [x] **Share the tester as a private repo.** Published 2026-12-09 as https://github.com/selise-saiful-islam/waf-tester (private, under the office personal account, not the company org). The dry run before the first commit was clean: source, docs, tests and the CRS rules only.
-- [ ] **Invite colleagues.** Invited so far: `seliseshakilrana` (2026-12-09, write). To add more: Settings → Collaborators, or `gh api -X PUT repos/selise-saiful-islam/waf-tester/collaborators/<user>`). On a personal-account repo, every collaborator can push. Ask the user for the usernames.
+- [ ] **Invite colleagues.** Invited so far (2026-12-09, write): `seliseshakilrana`, `srijon202`, `tahmid-selise`. All three invites are still pending until each person accepts. To add more: Settings → Collaborators, or `gh api -X PUT repos/selise-saiful-islam/waf-tester/collaborators/<user>`). On a personal-account repo, every collaborator can push. Ask the user for the usernames.
 - [ ] **Key distribution:** put the private key in a restricted password-manager vault, and rotate it when someone with access leaves (new key pair, new key ID, FE environment change).
 
 ## Stop missing WAF alerts in Slack
@@ -26,6 +23,7 @@ The alerts share the busy channel with every other frontend alert and get buried
     - a pipeline secret in ops.
   - [ ] `sendWafBlockAlert` posts to the new webhook. If the secret is empty, it falls back to the current webhook.
 - [ ] **Step 3: the tester pulls alerts from Slack (tester only, no app deploy).**
+  - **Blocked (2026-12-09).** The workspace restricts app management to admins. A member can create an app, but its install page fails with `restricted_action`, and the user decided not to ask an admin. A test app was created and deleted the same day. Don't use the browser session token or scraping instead. For now, alerts are copied from Slack by hand: paste them into **Paste from alert…**, or give them to Claude to decrypt and sort locally.
   - [ ] **Slack app:** create an internal app for the workspace (not distributed) with a bot token that can read channel history (`channels:history`, plus `groups:history` if the channel is private). Invite the bot to the channel. A workspace admin may need to approve the app. Ask the user who that is.
     - An internal app avoids the 2025 history rate limits that Slack added for distributed apps.
   - [ ] **Token:** store it in the macOS Keychain and read it with `security find-generic-password`. Never put it in the repo or `.env`.

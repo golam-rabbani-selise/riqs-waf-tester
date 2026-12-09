@@ -20,7 +20,12 @@ const CASES = [
     ['exclusion for other rules does not cover 932100', { CasePayload: { PolicyHolderInfo: { InspectorRemarks: 'Partner & more details' } } }, 'block', ['932100']],
     ['SQLi rules are disabled in prod', { q: "1' or '1'='1' union select password from users--" }, 'pass', []],
     ['script tag blocks (941110)', { Remarks: '<script>alert(1)</script>' }, 'block', ['941110']],
-    ['capitalised command word passes (932100 is case-sensitive)', { Remarks: 'Partner & More details' }, 'pass', []]
+    ['capitalised command word passes (932100 is case-sensitive)', { Remarks: 'Partner & More details' }, 'pass', []],
+    // 931130 is PL2 in CRS but runs on Azure (lib/policy.js AZURE_PL2_RULES).
+    ['off-domain link blocks (931130)', { Condition: { Link1: 'https://example.atlassian.net/wiki/pages/1/Page' } }, 'block', ['931130']],
+    ['link to the own host passes', { Condition: { Link1: 'https://app.ipex.ch/cases/1' } }, 'pass', []],
+    ['excluded URL field passes', { RedirectUrl: 'https://example.com/done' }, 'pass', []],
+    ['other PL2 rules stay off (941330)', { Remarks: '"x" = "y"' }, 'pass', []]
 ];
 for (const [name, body, verdict, ids] of CASES) {
     test(name, async () => {

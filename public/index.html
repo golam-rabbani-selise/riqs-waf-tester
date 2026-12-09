@@ -235,6 +235,45 @@
   .dot.bad { background: var(--block); box-shadow: 0 0 0 3px var(--block-soft); }
   .sep { color: var(--line-strong); }
 
+  .policy-btn {
+    display: inline-flex; align-items: center; gap: 8px; max-width: 520px;
+    padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line-strong);
+    background: var(--surface-2); color: var(--ink); cursor: pointer; font: inherit;
+  }
+  .policy-btn:hover { background: var(--hover); }
+  .policy-btn-lbl { color: var(--mute); font-size: 12px; white-space: nowrap; }
+  .policy-chips { display: inline-flex; gap: 4px; flex-wrap: wrap; overflow: hidden; }
+  .pchip {
+    display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px;
+    border: 1px solid var(--accent-border); background: var(--accent-soft); color: var(--ink); font-size: 12px; white-space: nowrap;
+  }
+  .pchip.approx::after { content: '≈'; color: var(--warn-ink); font-weight: 700; }
+  .pol-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+  .pol-row {
+    display: grid; grid-template-columns: auto minmax(140px, 220px) 1fr auto; gap: 10px; align-items: center;
+    padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--well);
+  }
+  .pol-row.on { border-color: var(--accent-border); background: var(--accent-soft); }
+  .pol-row input[type=text] { width: 100%; }
+  .pol-meta { font-size: 12px; color: var(--ink-2); line-height: 1.5; }
+  .pol-meta .warnline { color: var(--warn-ink); }
+  .ptable { width: 100%; border-collapse: collapse; margin: 4px 0 12px; }
+  .ptable th, .ptable td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .ptable th { font-size: 12px; color: var(--mute); font-weight: 600; }
+  .ptable .rule-line { display: flex; gap: 8px; align-items: baseline; margin: 2px 0; font-size: 12px; }
+  .ptable .rule-line .chip { flex-shrink: 0; white-space: nowrap; }
+  .ptable .rule-line .muted { overflow-wrap: anywhere; }
+  .ptable tr.is-block td:first-child { box-shadow: inset 3px 0 0 var(--block); }
+  .ptable tr.is-pass td:first-child { box-shadow: inset 3px 0 0 var(--pass); }
+  .ptable tr.is-allowed td:first-child { box-shadow: inset 3px 0 0 var(--allow); }
+  .pdetail { border: 1px solid var(--line); border-radius: 10px; margin: 10px 0; background: var(--surface); }
+  .pdetail > summary { cursor: pointer; padding: 10px 12px; font-weight: 600; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .pdetail[open] > summary { border-bottom: 1px solid var(--line); }
+  .pdetail-body { padding: 0 12px 10px; }
+  .runs-cell { display: flex; flex-direction: column; gap: 3px; }
+  .run-line { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+  .run-line .pname { color: var(--ink-2); font-size: 12px; min-width: 64px; }
+  .run-line.unticked { opacity: 0.55; }
   .policy-field {
     display: inline-flex;
     align-items: center;
@@ -1001,21 +1040,19 @@
           <path d="M9.5 12.2l1.8 1.8 3.5-3.8"/>
         </svg>
         <h1>WAF tester</h1>
-        <span id="crsTag" class="crs-tag">CRS 3.2</span>
+        <span id="crsTag" class="crs-tag">Azure WAF</span>
       </div>
-      <div class="status-pill" title="Local ModSecurity container status and active host">
+      <div class="status-pill" title="Local ModSecurity engines, one per ticked policy">
         <span id="engineDot" class="dot"></span>
-        <span id="engineText">engine</span>
-        <span class="sep">|</span>
-        <span>Host <code id="site">—</code></span>
+        <span id="engineText">engines</span>
       </div>
     </div>
 
     <div class="policy-group">
-      <label class="policy-field" for="policySel">
-        <span>Policy</span>
-        <select id="policySel"></select>
-      </label>
+      <button id="policiesBtn" type="button" class="policy-btn" title="Choose the policies every test runs against">
+        <span class="policy-btn-lbl">Test against</span>
+        <span id="policyChips" class="policy-chips"></span>
+      </button>
       <button id="importBtn" type="button">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
           <path d="M10 3v9m0 0l-3.5-3.5M10 12l3.5-3.5M4 14.5v1.5h12v-1.5"/>
@@ -1029,6 +1066,19 @@
   </div>
   <div id="headerMsg" class="header-msg" role="status"></div>
 </header>
+
+<dialog id="polDlg" style="width:min(980px, 95vw)">
+  <h2>Policies</h2>
+  <p class="muted">Every test runs against all ticked policies at once; each runs in its own local engine. Importing a newer export of a policy
+    ticks it and unticks the older one, which stays available for comparisons. Stage (Microsoft DRS 2.x) is approximated with CRS 3.3,
+    so its results are marked <b>approximate</b>.</p>
+  <div id="polList" class="pol-list"></div>
+  <p id="polMsg" class="muted" role="status"></p>
+  <div class="dlg-actions">
+    <button id="polImport" type="button">Import policy JSON…</button>
+    <button id="polClose" type="button" class="primary">Close</button>
+  </div>
+</dialog>
 
 <dialog id="alertDlg">
   <h2>Paste from a Slack WAF alert</h2>
@@ -1072,7 +1122,9 @@
     </div>
   </div>
   <div id="cmpOut" class="cmp-out"></div>
+  <div id="cmpEffect" class="cmp-out"></div>
   <div class="dlg-actions">
+    <button id="cmpEffectBtn" type="button" title="Runs every saved request against both policies, then lists what changes">Effect on saved requests</button>
     <button id="cmpClose" type="button">Close</button>
   </div>
 </dialog>
@@ -1175,7 +1227,7 @@
       </div>
       <div class="hist-actions">
         <span id="histMsg" class="muted"></span>
-        <button id="rerunBtn" type="button">Re-run history against active policy</button>
+        <button id="rerunBtn" type="button">Re-run history against ticked policies</button>
         <div class="purge-group">
           <span class="muted">Purge older than</span>
           <input id="purgeDays" type="number" min="0" value="30" aria-label="Purge days">
@@ -1210,8 +1262,8 @@
         <select id="fEndpoint"><option value="">any</option></select>
       </div>
       <div>
-        <label for="fPolicy">Policy</label>
-        <select id="fPolicy"><option value="">any</option></select>
+        <label for="fPolicy">Verdict under</label>
+        <select id="fPolicy"><option value="">ticked policies</option></select>
       </div>
       <div><label for="fFrom">From</label><input id="fFrom" type="date"></div>
       <div><label for="fTo">To</label><input id="fTo" type="date"></div>
@@ -1226,7 +1278,7 @@
       <table>
         <thead>
           <tr>
-            <th>Time</th><th>Method</th><th>Endpoint</th><th>Verdict</th><th>Score</th><th>Rules</th><th>Label / body</th><th></th>
+            <th>Time</th><th>Method</th><th>Endpoint</th><th>Verdict per policy</th><th>Rules</th><th>Label / body</th><th></th>
           </tr>
         </thead>
         <tbody id="histBody"></tbody>
@@ -1327,47 +1379,88 @@ function ensureMethodOption(method) {
 }
 
 // ---------- Status & Policies ----------
+let policies = [];
+
 async function loadStatus() {
   try {
-    const s = await api('/api/status');
-    $('engineDot').className = 'dot ' + (s.engine ? 'ok' : 'bad');
-    $('engineText').textContent = s.engine ? 'engine ready' : 'engine offline';
-    $('site').textContent = s.policy?.report?.site ?? '—';
-    if (s.crs) $('crsTag').textContent = `CRS ${s.crs}`;
-    const pols = await api('/api/policies');
-    $('policySel').disabled = !pols.length;
-    $('policySel').replaceChildren(...pols.map(p =>
-      el('option', { value: p.id, ...(p.active ? { selected: '' } : {}) }, `${p.label}${p.active ? ' (active)' : ''}`)));
-    if (!pols.length) $('policySel').append(el('option', { value: '' }, 'none — import one'));
+    const [st, pols] = await Promise.all([api('/api/status'), api('/api/policies')]);
+    policies = pols;
+    const ok = st.engines.filter(e => e.ok).length;
+    $('engineDot').className = 'dot ' + (st.engines.length && ok === st.engines.length ? 'ok' : 'bad');
+    $('engineText').textContent = !st.engines.length ? 'no policy ticked'
+      : ok === st.engines.length ? `${ok} engine${ok === 1 ? '' : 's'} ready` : `${ok} of ${st.engines.length} engines ready`;
+    const on = pols.filter(p => p.selected);
+    $('policyChips').replaceChildren(...(on.length
+      ? on.map(p => el('span', { class: 'pchip' + (p.exact ? '' : ' approx'), title: `${p.label} · ${p.profileName} · ${p.site}` }, p.name))
+      : [el('span', { class: 'muted' }, 'none — import one')]));
     const curFilter = $('fPolicy').value;
     $('fPolicy').replaceChildren(
-      el('option', { value: '' }, 'any'),
+      el('option', { value: '' }, 'ticked policies'),
       ...pols.map(p => el('option', { value: p.id, ...(String(p.id) === curFilter ? { selected: '' } : {}) }, p.label)));
+    if ($('polDlg').open) renderPolicies();
   } catch (e) { $('headerMsg').textContent = e.message; }
 }
 
-$('policySel').addEventListener('change', async e => {
-  if (!e.target.value) return;
-  if (!confirm('Switch the engine to this policy version? (restarts the engine)')) return loadStatus();
-  $('headerMsg').textContent = 'Activating…';
-  try {
-    await api('/api/policies/activate', { method: 'POST', body: JSON.stringify({ id: e.target.value }) });
-    $('headerMsg').textContent = 'Policy activated.';
-  } catch (err) { $('headerMsg').textContent = err.message; }
-  loadStatus();
-});
+function renderPolicies() {
+  $('polList').replaceChildren(...(policies.length ? policies.map(p => {
+    const box = el('input', { type: 'checkbox', 'aria-label': `Test against ${p.name}`, ...(p.selected ? { checked: '' } : {}) });
+    box.addEventListener('change', async () => {
+      box.disabled = true;
+      $('polMsg').textContent = box.checked ? `Starting the engine for ${p.name}…` : `Stopping the engine for ${p.name}…`;
+      try {
+        await api('/api/policies/select', { method: 'POST', body: JSON.stringify({ id: p.id, selected: box.checked }) });
+        $('polMsg').textContent = '';
+      } catch (err) { $('polMsg').textContent = err.message; }
+      loadStatus();
+    });
+    const name = el('input', { type: 'text', value: p.name, 'aria-label': 'Policy name', maxlength: '60' });
+    name.addEventListener('change', async () => {
+      try { await api('/api/policies/rename', { method: 'POST', body: JSON.stringify({ id: p.id, name: name.value }) }); }
+      catch (err) { $('polMsg').textContent = err.message; }
+      loadStatus();
+      loadHistory();
+    });
+    const del = p.selected ? null : el('button', {
+      type: 'button', class: 'danger-ghost', title: 'Delete this policy and its results', 'aria-label': `Delete ${p.name}`,
+      onclick: async () => {
+        if (!confirm(`Delete "${p.name}" and every test result under it? Saved requests stay.`)) return;
+        try { await api('/api/policies?id=' + p.id, { method: 'DELETE' }); } catch (err) { $('polMsg').textContent = err.message; }
+        loadStatus();
+        loadHistory();
+      }
+    }, '✕');
+    return el('div', { class: 'pol-row' + (p.selected ? ' on' : '') },
+      box,
+      name,
+      el('div', { class: 'pol-meta' },
+        el('div', {}, el('b', {}, p.policyName), ` · ${p.env} · ${p.site ?? '—'}`),
+        el('div', {}, `${p.profileName}${p.exclusions != null ? ` · ${p.exclusions} exclusions · ${p.disabled} rules disabled` : ''} · exported ${p.label.split(' · ').slice(-2).join(' · etag ')}`),
+        p.exact ? null : el('div', { class: 'warnline' }, 'Approximate: CRS 3.3 stands in for Microsoft DRS; Microsoft-only rules are not evaluated.')),
+      del ?? el('span', { class: 'muted', style: 'font-size:12px' }, p.port ? `engine :${p.port}` : ''));
+  }) : [el('p', { class: 'muted' }, 'No policies yet. Import a policy export from DevSecOps.')]));
+}
 
-$('importBtn').addEventListener('click', () => $('importFile').click());
-$('importFile').addEventListener('change', async e => {
-  const f = e.target.files[0]; if (!f) return;
-  $('headerMsg').textContent = 'Importing and restarting engine…';
+$('policiesBtn').addEventListener('click', () => { $('polMsg').textContent = ''; renderPolicies(); $('polDlg').showModal(); });
+$('polClose').addEventListener('click', () => $('polDlg').close());
+
+async function importPolicyFile(f) {
+  const msg = $('polDlg').open ? $('polMsg') : $('headerMsg');
+  msg.textContent = 'Importing and starting its engine…';
   try {
     const r = await api('/api/policies/import', { method: 'POST', body: await f.text() });
     const rep = r.report;
-    $('headerMsg').textContent = `Imported ${r.label}: ${rep.disabledCount} rules disabled, ${rep.exclusions.length} exclusions, custom rules ${JSON.stringify(rep.customRules)}${rep.notes.length ? ' — ' + rep.notes.join(' ') : ''}`;
-  } catch (err) { $('headerMsg').textContent = err.message; }
-  e.target.value = '';
+    msg.textContent = `${r.existed ? 'Already imported' : 'Imported'} ${r.label}: ${rep.profileName}, ${rep.disabledCount} rules disabled, ${rep.exclusions.length} exclusions.`
+      + (r.replaced.length ? ` Replaces ${r.replaced.map(x => x.name).join(', ')} in "Test against".` : '')
+      + (rep.notes.length ? ' ' + rep.notes.join(' ') : '');
+  } catch (err) { msg.textContent = err.message; }
   loadStatus();
+}
+$('importBtn').addEventListener('click', () => $('importFile').click());
+$('polImport').addEventListener('click', () => $('importFile').click());
+$('importFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  e.target.value = '';
+  await importPolicyFile(f);
 });
 
 // ---------- Format JSON & Run Test ----------
@@ -1393,7 +1486,7 @@ async function runTest() {
     const r = await api('/api/test', { method: 'POST', body: JSON.stringify({ ...lastRequest, label: $('label').value }) });
     selectedRequestId = r.requestId ?? null;
     const cut = alertCut && alertCut.body === $('body').value ? alertCut : null;
-    renderResult(r, cut);
+    renderResults(r, cut);
     loadHistory();
   } catch (e) {
     $('result').replaceChildren(
@@ -1420,20 +1513,74 @@ const VERDICT_ICON = {
   incomplete: ['M12 4L3 19h18L12 4z', 'M12 10v4', 'M12 16.5h.01']
 };
 
-function renderResult(r, cut = null) {
+const resultHead = sent => el('div', { class: 'panel-head' },
+  el('div', { class: 'panel-title' }, el('span', { class: 'step-badge' }, '2'), el('h2', {}, 'Verdict & Evidence')),
+  sent ? el('span', { class: 'mono muted' }, `${sent.method} ${sent.path}`) : null);
+
+const names = list => list.map(p => p.name).join(', ');
+const ruleChips = r => [
+  ...r.managed.map(m => el('div', { class: 'rule-line', title: m.msg }, el('span', { class: 'chip mono' }, m.id),
+    m.selector || m.variable ? el('span', { class: 'mono muted' }, m.selector || m.variable) : null)),
+  ...(r.customDecision?.action === 'Block' ? [el('span', { class: 'chip matched' }, `custom: ${r.customDecision.rule}`)] : []),
+  ...(r.customDecision?.action === 'Allow' ? [el('span', { class: 'chip unknown' }, `allow: ${r.customDecision.rule}`)] : [])
+];
+
+/** Results of one request under every ticked policy: overall verdict, a policy-by-policy table, then each policy's evidence. */
+function renderResults(d, cut = null) {
+  const { summary, results, sent } = d;
+  if (results.length === 1) {
+    $('result').replaceChildren(resultHead(sent), ...policyBody(results[0], cut, sent));
+    return;
+  }
+  const incomplete = Boolean(cut && summary.verdict === 'pass');
+  const state = incomplete ? 'incomplete' : summary.verdict;
+  const n = summary.total;
+  const title = incomplete ? 'INCOMPLETE'
+    : summary.verdict === 'block' ? (summary.blockedBy.length === n ? `BLOCKED BY ALL ${n} POLICIES` : `BLOCKED BY ${names(summary.blockedBy).toUpperCase()}`)
+    : summary.verdict === 'allowed' ? `ALLOWED BY CUSTOM RULES IN ALL ${n} POLICIES` : `PASSES ALL ${n} POLICIES`;
+  const passing = results.filter(r => r.verdict !== 'block').map(r => r.policy);
+  const sub = incomplete ? VERDICT_SUB.incomplete
+    : summary.verdict === 'block' ? (passing.length ? `Passes ${names(passing)}.` : 'Every ticked policy would block this request.')
+    : VERDICT_SUB[summary.verdict];
+  const approx = results.filter(r => !r.policy.exact).map(r => r.policy);
+
+  const out = [resultHead(sent),
+    el('div', { class: `verdict-hero v-${state}` },
+      el('div', { class: 'verdict-main' },
+        el('div', { class: 'verdict-icon' }, svgIcon(VERDICT_ICON[state], '0 0 24 24')),
+        el('div', {},
+          el('div', { class: 'verdict-title' }, title),
+          el('div', { class: 'verdict-sub' }, sub),
+          approx.length ? el('div', { class: 'verdict-meta' }, el('span', { class: 'chip ambiguous' }, `approximate: ${names(approx)}`)) : null)))];
+  if (cut) out.push(el('p', { class: 'note warn' }, `The alert only carried the first ${cut.kb} KB of this body; the rest wasn't checked.`));
+
+  out.push(el('table', { class: 'ptable' },
+    el('thead', {}, el('tr', {}, ['Policy', 'Verdict', 'Score', 'Rules · field'].map(h => el('th', {}, h)))),
+    el('tbody', {}, results.map(r => el('tr', { class: `is-${r.verdict}` },
+      el('td', {}, el('b', {}, r.policy.name), el('div', { class: 'muted', style: 'font-size:12px' }, `${r.policy.env} · ${r.policy.site}${r.policy.exact ? '' : ' · ≈'}`)),
+      el('td', {}, el('span', { class: `vbadge vb-${r.verdict}` }, r.verdict)),
+      el('td', { class: 'mono num' }, `${r.score} / ${r.threshold}`),
+      el('td', {}, r.managed.length || r.customDecision ? ruleChips(r) : el('span', { class: 'muted' }, 'none')))))));
+
+  for (const r of results) {
+    out.push(el('details', { class: 'pdetail', ...(r.verdict === 'block' ? { open: '' } : {}) },
+      el('summary', {}, r.policy.name, el('span', { class: `vbadge vb-${r.verdict}` }, r.verdict),
+        el('span', { class: 'muted mono', style: 'font-weight:400' }, `score ${r.score} / ${r.threshold} · ${r.managed.length} rule${r.managed.length === 1 ? '' : 's'}`)),
+      el('div', { class: 'pdetail-body' }, ...policyBody(r, null, sent, true))));
+  }
+  $('result').replaceChildren(...out);
+}
+
+/** Evidence for one policy: verdict, score, matched managed rules, custom rules, fidelity notes. */
+function policyBody(r, cut, sent, compact = false) {
   const incomplete = Boolean(cut && r.verdict === 'pass');
   const state = incomplete ? 'incomplete' : r.verdict;
   const titleText = incomplete ? 'INCOMPLETE' : VERDICT[r.verdict] + (r.customDecision ? ` · ${r.customDecision.rule}` : '');
   const thr = Math.max(r.threshold || 5, 1);
   const pct = Math.min(100, Math.round((r.score / thr) * 100));
+  const out = [];
 
-  const out = [
-    el('div', { class: 'panel-head' },
-      el('div', { class: 'panel-title' }, el('span', { class: 'step-badge' }, '2'), el('h2', {}, 'Verdict & Evidence')),
-      r.sent ? el('span', { class: 'mono muted' }, `${r.sent.method} ${r.sent.path}`) : null)
-  ];
-
-  out.push(el('div', { class: `verdict-hero v-${state}` },
+  if (!compact) out.push(el('div', { class: `verdict-hero v-${state}` },
     el('div', { class: 'verdict-main' },
       el('div', { class: 'verdict-icon' }, svgIcon(VERDICT_ICON[state], '0 0 24 24')),
       el('div', {},
@@ -1447,9 +1594,12 @@ function renderResult(r, cut = null) {
       el('div', { class: 'score-lbl' }, 'score / threshold'),
       el('div', { class: 'score-bar', title: `Anomaly score ${r.score} vs threshold ${r.threshold}` },
         el('div', { class: 'score-fill', style: `width:${pct}%` })))));
+  else out.push(el('div', { class: 'verdict-meta', style: 'margin:10px 0 4px' },
+    el('span', { class: `chip ${r.confidence === 'low' ? 'matched' : r.confidence === 'medium' ? 'ambiguous' : ''}` }, `confidence: ${r.confidence}`),
+    el('span', { class: 'chip mono' }, r.policy.label)));
 
   if (r.customDecision?.action === 'Allow' && r.managedWouldBlock) {
-    out.push(el('p', { class: 'note' }, 'Managed rules would have blocked this, but the Allow rule skips them in prod.'));
+    out.push(el('p', { class: 'note' }, 'Managed rules would have blocked this, but the Allow rule skips them in this policy.'));
   }
   if (cut) {
     out.push(el('p', { class: 'note warn' }, incomplete
@@ -1486,12 +1636,13 @@ function renderResult(r, cut = null) {
   out.push(el('details', { class: 'fidelity' },
     el('summary', {}, 'Not evaluated & fidelity notes'),
     el('ul', {}, [...r.notEvaluated,
-      'Local engine is ModSecurity 2.9 running OWASP CRS 3.2.3; Azure runs CRS 3.2 on its own engine, so edge cases can differ.',
+      r.policy.exact
+        ? `Local engine is ModSecurity 2.9 running OWASP CRS ${r.policy.crsVersion}; Azure runs CRS 3.2 on its own engine, so edge cases can differ.`
+        : `Approximation: ModSecurity 2.9 runs OWASP CRS ${r.policy.crsVersion} (paranoia level 2, minus the rules this policy disables) in place of Microsoft DRS. Rules Microsoft changed or added can differ.`,
       'Exclusion selectors are matched case-insensitively and regardless of array position (assumption).',
       'Custom-rule string matches are case-sensitive by default; "ambiguous" shows the other reading.'].map(t => el('li', {}, t))),
-    el('p', { class: 'muted mono' }, 'Sent: ' + r.sent.method + ' ' + r.sent.path)));
-
-  $('result').replaceChildren(...out);
+    sent ? el('p', { class: 'muted mono' }, 'Sent: ' + sent.method + ' ' + sent.path) : null));
+  return out;
 }
 
 function renderRuleCard(r, m) {
@@ -1524,8 +1675,8 @@ function renderRuleCard(r, m) {
     whatIf(r, m),
     (m.matched || m.selector)
       ? el('div', { class: 'rule-actions' },
-          m.matched ? el('button', { type: 'button', class: 'btn-sm', onclick: e => tryFixes(e, m, outEl) }, 'Try fixes') : null,
-          m.selector ? el('button', { type: 'button', class: 'btn-sm', onclick: e => copyExclusion(e, m) }, 'Copy exclusion ask') : null)
+          m.matched ? el('button', { type: 'button', class: 'btn-sm', onclick: e => tryFixes(e, m, outEl, r) }, 'Try fixes') : null,
+          m.selector ? el('button', { type: 'button', class: 'btn-sm', onclick: e => copyExclusion(e, m, r) }, 'Copy exclusion ask') : null)
       : null,
     outEl);
 }
@@ -1549,14 +1700,14 @@ function whatIf(r, m) {
     el('span', { class: pass ? 'ok' : 'bad' }, pass ? 'would pass' : 'still blocked by other fields'));
 }
 
-async function tryFixes(e, m, outEl) {
+async function tryFixes(e, m, outEl, r) {
   const btn = e.currentTarget;
   btn.disabled = true;
   outEl.replaceChildren(el('span', { class: 'muted' }, 'Testing variants…'));
   try {
     const d = await api('/api/explain', {
       method: 'POST',
-      body: JSON.stringify({ request: lastRequest, matched: m.matched, ruleId: m.id, variable: m.variable })
+      body: JSON.stringify({ request: lastRequest, matched: m.matched, ruleId: m.id, variable: m.variable, policyId: r.policy.id })
     });
     outEl.replaceChildren(
       el('ul', { class: 'fixes' }, d.results.map(v => el('li', {},
@@ -1565,7 +1716,7 @@ async function tryFixes(e, m, outEl) {
         el('code', {}, JSON.stringify(v.to)),
         ' — ',
         v.stillFires ? `${m.id} still fires` : `${m.id} cleared on this field`,
-        ` (whole request: ${v.verdict})`))),
+        ` (whole request under ${r.policy.name}: ${v.verdict})`))),
       ...(d.note ? [el('div', { class: 'note', style: 'margin-top:6px' }, d.note)] : []));
   } catch (err) {
     outEl.replaceChildren(el('span', { class: 'err' }, err.message));
@@ -1574,9 +1725,9 @@ async function tryFixes(e, m, outEl) {
   }
 }
 
-function copyExclusion(e, m) {
+function copyExclusion(e, m, r) {
   const btn = e.currentTarget;
-  const text = `Please add a WAF exclusion on prod-waf-policy-ipex: RequestArgNames Equals "${m.selector}" for rule ${m.id} (${m.group}: ${m.msg}).`;
+  const text = `Please add a WAF exclusion on ${r.policy.policyName} (${r.policy.site}): RequestArgNames Equals "${m.selector}" for rule ${m.id} (${m.group}: ${m.msg}).`;
   navigator.clipboard.writeText(text).then(() => {
     btn.textContent = 'Copied';
     setTimeout(() => { btn.textContent = 'Copy exclusion ask'; }, 1500);
@@ -1602,9 +1753,12 @@ async function loadHistory() {
     el('td', { class: 'muted mono num', style: 'white-space:nowrap' }, r.created_at.replace('T', ' ').slice(0, 16)),
     el('td', {}, el('span', { class: 'method-tag' }, r.method)),
     el('td', { class: 'mono' }, r.endpoint),
-    el('td', {}, el('span', { class: `vbadge vb-${r.verdict}` }, r.verdict)),
-    el('td', { class: 'mono num' }, r.score),
-    el('td', {}, r.rules.map(x => el('span', { class: 'chip mono' }, x))),
+    el('td', {}, el('div', { class: 'runs-cell' }, r.runs.map(x => el('div', { class: 'run-line' + (x.selected ? '' : ' unticked'), title: x.selected ? '' : 'Policy not ticked' },
+      el('span', { class: 'pname' }, x.policyName),
+      el('span', { class: `vbadge vb-${x.verdict}` }, x.verdict),
+      el('span', { class: 'mono num muted' }, String(x.score)))))),
+    el('td', {}, el('div', { class: 'runs-cell' }, r.runs.map(x => el('div', { class: 'run-line' + (x.selected ? '' : ' unticked') },
+      x.rules.length ? x.rules.map(id => el('span', { class: 'chip mono' }, id)) : el('span', { class: 'muted' }, '–'))))),
     el('td', { class: 'preview-cell' },
       r.label ? el('span', { class: 'preview-label' }, r.label) : null,
       el('span', { class: 'mono muted' }, r.bodyPreview)),
@@ -1622,11 +1776,11 @@ async function loadHistory() {
         }
       }
     }, '✕')))));
-  if (!h.rows.length) $('histBody').append(el('tr', {}, el('td', { colspan: 8, class: 'muted' }, 'Nothing yet.')));
+  if (!h.rows.length) $('histBody').append(el('tr', {}, el('td', { colspan: 7, class: 'muted' }, 'Nothing yet.')));
 }
 
 async function loadItem(id) {
-  const { request, result } = await api('/api/history/item?id=' + id);
+  const { request, results, summary } = await api('/api/history/item?id=' + id);
   ensureMethodOption(request.method);
   $('method').value = request.method;
   $('path').value = request.path;
@@ -1639,7 +1793,7 @@ async function loadItem(id) {
   updateBodySize();
   selectedRequestId = id;
   lastRequest = { method: request.method, path: request.path, headers: request.headers, body: request.body };
-  renderResult({ ...result, sent: { method: request.method, path: request.path } });
+  renderResults({ summary, results, sent: { method: request.method, path: request.path } });
   loadHistory();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -1660,29 +1814,31 @@ $('purgeBtn').addEventListener('click', async () => {
   loadHistory();
 });
 
+function renderDiff(d, older, newer) {
+  const out = [];
+  for (const [title, list] of [['Newly blocked', d.newlyBlocked], ['Newly passing', d.newlyPassing], ['Same verdict, different rules', d.rulesChanged]]) {
+    out.push(el('p', { style: 'margin:8px 0 4px' }, el('b', {}, `${title} (${list.length})`)));
+    if (list.length) {
+      out.push(el('ul', {}, list.map(i => el('li', {
+        class: 'mono diff-link',
+        title: 'Click to open in workbench',
+        onclick: () => i.requestId && loadItem(i.requestId)
+      }, `${i.method} ${i.path} ${i.label || ''} — ${i.from} → ${i.to}; rules ${i.before.join(',') || '–'} → ${i.after.join(',') || '–'}`))));
+    }
+  }
+  out.push(el('p', { class: 'muted', style: 'margin:8px 0 0' }, `${older.name} → ${newer.name}: ${d.compared} saved requests compared.`));
+  return out;
+}
+
 $('rerunBtn').addEventListener('click', async () => {
   $('rerunBtn').disabled = true;
   $('diff').replaceChildren(el('p', { class: 'muted', style: 'margin:0' }, 'Re-running…'));
   try {
     const r = await api('/api/rerun', { method: 'POST' });
-    const out = [el('h3', { style: 'margin:0 0 8px' }, `Re-ran ${r.count} requests against policy ${r.newPolicy}`)];
-    if (r.oldPolicy) {
-      const d = await api(`/api/diff?new=${r.newPolicy}&old=${r.oldPolicy}`);
-      for (const [title, list] of [['Newly blocked', d.newlyBlocked], ['Newly passing', d.newlyPassing], ['Same verdict, different rules', d.rulesChanged]]) {
-        out.push(el('p', { style: 'margin:8px 0 4px' }, el('b', {}, `${title} (${list.length})`)));
-        if (list.length) {
-          out.push(el('ul', {}, list.map(i => el('li', {
-            class: 'mono diff-link',
-            title: 'Click to open in workbench',
-            onclick: () => i.requestId && loadItem(i.requestId)
-          }, `${i.method} ${i.path} ${i.label || ''} — ${i.from} → ${i.to}; rules ${i.before.join(',') || '–'} → ${i.after.join(',') || '–'}`))));
-        }
-      }
-      out.push(el('p', { class: 'muted', style: 'margin:8px 0 0' }, `Compared with policy ${r.oldPolicy} (the previous import). Requests never tested under it are not listed.`));
-    } else {
-      out.push(el('p', { class: 'muted', style: 'margin:0' }, 'Only one policy imported, nothing to compare.'));
-    }
-    $('diff').replaceChildren(...out);
+    $('diff').replaceChildren(
+      el('h3', { style: 'margin:0 0 8px' }, `Re-ran ${r.count} requests against ${r.policies.length} polic${r.policies.length === 1 ? 'y' : 'ies'}`),
+      el('ul', {}, r.policies.map(p => el('li', {}, el('b', {}, p.name), ` — ${p.block} blocked, ${p.pass} pass${p.allowed ? `, ${p.allowed} allowed` : ''}`))),
+      el('p', { class: 'muted', style: 'margin:8px 0 0' }, 'To see what changed between two policy versions: Compare policies… → Effect on saved requests.'));
   } catch (e) {
     $('diff').replaceChildren(el('p', { class: 'err', style: 'margin:0' }, e.message));
   } finally {
@@ -1893,7 +2049,7 @@ $('harFile').addEventListener('change', async e => {
       };
     });
   if (!reqs.length) return alert('No XHR/fetch requests found in this HAR.');
-  if (!confirm(`Test ${reqs.length} API requests from ${f.name} against the active policy? They will be saved in history with the label "HAR: ${f.name}".`)) return;
+  if (!confirm(`Test ${reqs.length} API requests from ${f.name} against the ticked policies? They will be saved in history with the label "HAR: ${f.name}".`)) return;
 
   const head = el('div', { class: 'panel-head' },
     el('div', { class: 'panel-title' }, el('span', { class: 'step-badge' }, '2'), el('h2', {}, `Batch result · ${f.name}`)));
@@ -1909,7 +2065,7 @@ $('harFile').addEventListener('change', async e => {
         el('span', { class: 'muted' }, 'Click any row to inspect')),
       el('div', { class: 'table-wrap' },
         el('table', {},
-          el('thead', {}, el('tr', {}, ['Verdict', 'Method', 'Path', 'Rules'].map(h => el('th', {}, h)))),
+          el('thead', {}, el('tr', {}, ['Verdict', 'Method', 'Path', 'Per policy'].map(h => el('th', {}, h)))),
           el('tbody', {}, [...blocked, ...d.results.filter(r => r.verdict !== 'block')].map(r => el('tr', {
             class: r.requestId ? 'click' : '',
             onclick: () => r.requestId && loadItem(r.requestId)
@@ -1917,7 +2073,10 @@ $('harFile').addEventListener('change', async e => {
             el('td', {}, r.error ? el('span', { class: 'err' }, r.error) : el('span', { class: `vbadge vb-${r.verdict}` }, r.verdict)),
             el('td', {}, el('span', { class: 'method-tag' }, r.method)),
             el('td', { class: 'mono' }, r.path),
-            el('td', {}, (r.rules ?? []).map(x => el('span', { class: 'chip mono' }, x)))))))),
+            el('td', {}, el('div', { class: 'runs-cell' }, (r.perPolicy ?? []).map(x => el('div', { class: 'run-line' },
+              el('span', { class: 'pname' }, x.policyName),
+              el('span', { class: `vbadge vb-${x.verdict}` }, x.verdict),
+              x.rules.map(id => el('span', { class: 'chip mono' }, id))))))))))),
       el('p', { class: 'muted', style: 'margin-top:8px' }, 'Click a row to open it. Cookie and Authorization values were masked.'));
     loadHistory();
   } catch (err) {
@@ -1932,9 +2091,24 @@ $('compareBtn').addEventListener('click', async () => {
   $('cmpA').replaceChildren(...opts(Math.min(1, pols.length - 1)));
   $('cmpB').replaceChildren(...opts(0));
   $('cmpOut').replaceChildren(pols.length < 2 ? el('p', { class: 'muted', style: 'margin:0' }, 'Import at least two policy exports to compare them.') : '');
+  $('cmpEffect').replaceChildren();
   $('cmpDlg').showModal();
 });
 $('cmpClose').addEventListener('click', () => $('cmpDlg').close());
+$('cmpEffectBtn').addEventListener('click', async () => {
+  const [a, b] = [$('cmpA').value, $('cmpB').value].map(Number);
+  if (!a || !b || a === b) return $('cmpEffect').replaceChildren(el('p', { class: 'muted', style: 'margin:0' }, 'Pick two different policies.'));
+  const older = policies.find(p => p.id === a), newer = policies.find(p => p.id === b);
+  $('cmpEffectBtn').disabled = true;
+  $('cmpEffect').replaceChildren(el('p', { class: 'muted', style: 'margin:0' }, `Running every saved request against ${older.name} and ${newer.name}…`));
+  try {
+    await api('/api/rerun', { method: 'POST', body: JSON.stringify({ policies: [a, b] }) });
+    const d = await api(`/api/diff?new=${b}&old=${a}`);
+    $('cmpEffect').replaceChildren(el('h3', { style: 'margin:0 0 4px' }, 'Effect on saved requests'), ...renderDiff(d, older, newer));
+    loadHistory();
+  } catch (e) { $('cmpEffect').replaceChildren(el('p', { class: 'err', style: 'margin:0' }, e.message)); }
+  finally { $('cmpEffectBtn').disabled = false; }
+});
 $('cmpRun').addEventListener('click', async () => {
   try {
     const d = await api(`/api/policies/diff?a=${$('cmpA').value}&b=${$('cmpB').value}`);
@@ -1957,7 +2131,7 @@ $('cmpRun').addEventListener('click', async () => {
               el('p', { style: 'margin:0 0 4px' }, el('b', {}, `${t} (${l.length})`)),
               el('ul', {}, l.map(x => el('li', { class: 'mono' }, x)))))
         : [el('p', { class: 'muted', style: 'margin:0' }, 'No differences.')]),
-      el('p', { class: 'muted', style: 'margin:8px 0 0' }, 'To see the effect on saved requests: activate the newer policy and press "Re-run history".'));
+      el('p', { class: 'muted', style: 'margin:8px 0 0' }, 'To see what this changes for saved requests, press "Effect on saved requests".'));
   } catch (e) { $('cmpOut').replaceChildren(el('p', { class: 'err', style: 'margin:0' }, e.message)); }
 });
 

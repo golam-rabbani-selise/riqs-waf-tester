@@ -1,12 +1,21 @@
 # TODO
 
-Background is in `CLAUDE.md`. Last updated 2026-12-08.
+Background is in `CLAUDE.md`. Last updated 2026-12-09.
+
+## State on 2026-12-09
+
+- **Ticked policies:** `prod` (the export DevSecOps (Kawser) shared on 09 Dec, `3769aefb`, replacing the 18 Nov export, which is kept as `prod 18 Nov`) and `stage` (`waf-agw-dev-stg-apps`, 09 Dec). It has 56 field exclusions (was 47), including today's `Contains "Remark"` → 932100/932105 and `Contains ".Link"` → 931130. Today's 7 `ProcessCaseInfo` payloads pass on it, matching prod. The acceptance tests were updated for it.
+- **The tester now runs rule 931130** (PL2 in CRS, but Azure runs it): see README, "How close is this to Azure?".
+- **Reported and closed today** (`SELISEdigitalplatforms/blocks-issue-tracker`; endpoint and time only, payload by DM):
+  - #12481 `ProcessCaseInfo`: 932100 on `InspectorRemarks`. A company name containing "& more" was in a rich-text field, which saves it as `&amp; more`. The 07 Dec exclusions only covered the plain company-name fields. Fixed by `Contains "Remark"`.
+  - #12483 `UpsertApprovedAuditScopeCondition`: 931130 on the Confluence links in `GeneralCondition.Link1/2` and `CaseTypeDrivenScope.Link1/2`. Fixed by `Contains ".Link"`.
+- **Watch:** other rich-text fields will hit 932100 whenever they contain "& <Unix command word>", because the editor saves `&` as `&amp;`. They need exclusions field by field, unless the frontend stops encoding `&`.
 
 ## Open loose ends
 
 - [x] **Decrypt-script fix (frontend): dropped 2026-12-09.** FE #2114 was closed unmerged. The tester's **Paste from alert…** is the main way to decrypt alerts, and it already handles chunks that Slack copied with no separator. The frontend's `scripts/decrypt-waf-payload.mjs` still doesn't: with that script, put each code block on its own line. The unpushed fix is commit `74bc747ac` on the local branch `sprint-111/IPEXAUDIT-2238` if it's ever wanted.
 - [x] **Share the tester as a private repo.** Published 2026-12-09 as https://github.com/selise-saiful-islam/waf-tester (private, under the office personal account, not the company org). The dry run before the first commit was clean: source, docs, tests and the CRS rules only.
-- [ ] **Invite colleagues.** Invited so far (2026-12-09, write): `seliseshakilrana`, `srijon202`, `tahmid-selise`. All three invites are still pending until each person accepts. To add more: Settings → Collaborators, or `gh api -X PUT repos/selise-saiful-islam/waf-tester/collaborators/<user>`). On a personal-account repo, every collaborator can push. Ask the user for the usernames.
+- [ ] **Invite colleagues.** Invited 2026-12-09 (write): `seliseshakilrana` (accepted), `srijon202` and `tahmid-selise` (pending). To add more: Settings → Collaborators, or `gh api -X PUT repos/selise-saiful-islam/waf-tester/collaborators/<user>`). On a personal-account repo, every collaborator can push. Ask the user for the usernames.
 - [ ] **Key distribution:** put the private key in a restricted password-manager vault, and rotate it when someone with access leaves (new key pair, new key ID, FE environment change).
 
 ## Stop missing WAF alerts in Slack
@@ -53,6 +62,9 @@ The tester is **not hosted**. It's shared as a **private repo**, and each team m
 
 ## Tester improvements
 
-- [ ] Staging support. Staging uses Microsoft DRS 2.2; this needs a staging policy export and an approximation profile. See README, "How close is this to Azure?".
+- [x] **Multi-policy testing and stage support (2026-12-09).** Every test runs against all ticked policies (prod, stage, older versions), each in its own engine, and shows which policy blocked on which rule and field. Stage (`waf-agw-dev-stg-apps`, Microsoft DRS 2.2, 103 exclusions) is approximated with CRS 3.3.10 at PL2; see README, "How close is this to Azure?".
+  - Facts from DevSecOps (09 Dec): `ipex-audit-center.selisestage.com` has its own listener policy, shared with dinajpur, dss, freesignature and jashore. The generic `waf-agw-dev-stg` now only applies to port 80.
+  - Stage doesn't have today's `Remark` (932100/932105) or `.Link` (931130) exclusions yet; DevSecOps will add them separately. The tester shows it: a rich-text remark with "&amp; more" passes prod and blocks stage. Re-import the stage export once they've added them.
+- [ ] **Check the stage approximation against real stage blocks.** Nothing has been compared yet. When a stage block happens (or QA can trigger one), check the tester agrees, and note any differences in the README.
 - [ ] "Copy exclusion ask" could include the alert ID and the route when the request came from an alert.
-- [ ] Look at the redesigned UI on a narrow window; it has only been checked at 1440 px wide.
+- [ ] Look at the redesigned UI on a narrow window; it has only been checked at 1440 px wide. At 820 px the history filters overflow to the right.

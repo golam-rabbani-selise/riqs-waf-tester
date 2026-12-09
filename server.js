@@ -1,21 +1,23 @@
 // waf-tester: local server. Node 24 built-ins only. Binds to 127.0.0.1.
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync, writeFileSync, mkdirSync, existsSync, chmodSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, chmodSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { generate, normalizeExport, sha256, buildCrsIndex, diffPolicies, CRS_VERSION } from './lib/policy.js';
+import { generate, normalizeExport, sha256, buildCrsIndex, diffPolicies, PROFILES } from './lib/policy.js';
 import { evaluateCustomRules } from './lib/custom-rules.js';
-import { inspect, validateConfig, restart, health, ensureUp } from './lib/engine.js';
+import { inspect, validateConfig, restart, stop, health, engineDir, removeLegacyEngine } from './lib/engine.js';
 import { findEnvelope, decryptEnvelope, alertKeyAvailable } from './lib/alert.js';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const DATA = join(ROOT, 'data');
 const PORT = Number(process.env.PORT ?? 7932);
-const ENV = 'prod';
-const CRS = buildCrsIndex();
+// Engines listen on 127.0.0.1 from this port up, one per policy that has been tested against.
+const ENGINE_PORT_BASE = Number(process.env.ENGINE_PORT_BASE ?? 8933);
+// Saved requests aren't tied to an environment; the value only keeps old request hashes stable.
+const REQ_ENV = 'prod';
 
-for (const d of ['', 'policies/prod', 'engine/prod', 'logs/prod']) mkdirSync(join(DATA, d), { recursive: true });
+for (const d of ['', 'policies', 'engine', 'logs']) mkdirSync(join(DATA, d), { recursive: true });
 chmodSync(DATA, 0o700);
 const db = new DatabaseSync(join(DATA, 'waf-tester.db'));
 chmodSync(join(DATA, 'waf-tester.db'), 0o600);
@@ -29,47 +31,103 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS runs_req ON runs(request_id, policy_id);
   PRAGMA foreign_keys = ON;
 `);
+// Multi-policy columns (added 2026-12-09): a display name, "test against" selection, rule-set profile and engine port.
+const cols = new Set(db.prepare('PRAGMA table_info(policies)').all().map(c => c.name));
+for (const [c, type] of [['name', 'TEXT'], ['selected', 'INTEGER DEFAULT 0'], ['profile', 'TEXT'], ['port', 'INTEGER']])
+    if (!cols.has(c)) db.exec(`ALTER TABLE policies ADD COLUMN ${c} ${type}`);
+if (!cols.has('selected')) db.exec('UPDATE policies SET selected = active');
 
 const now = () => new Date().toISOString();
-const activePolicy = () => db.prepare('SELECT * FROM policies WHERE env = ? AND active = 1').get(ENV);
+const getPolicy = id => db.prepare('SELECT * FROM policies WHERE id = ?').get(Number(id));
+const selectedPolicies = () => db.prepare('SELECT * FROM policies WHERE selected = 1 ORDER BY id').all();
 const isoDay = s => { const d = new Date(String(s ?? '').replace(/,/g, '').replace(/ UTC$/, 'Z')); return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10); };
-const label = p => `${p.env} · ${isoDay(p.read_from_azure) ?? p.imported_at.slice(0, 10)} · ${p.etag.slice(0, 8)} · sha ${p.sha256.slice(0, 8)}`;
+const dayOf = p => isoDay(p.read_from_azure) ?? p.imported_at.slice(0, 10);
+const nameOf = p => p.name || `${p.env} ${dayOf(p)}`;
+const label = p => `${nameOf(p)} · ${p.env} · ${dayOf(p)} · ${p.etag.slice(0, 8)}`;
+const brief = p => ({ id: p.id, name: nameOf(p), label: label(p), env: p.env, profile: p.profile, exact: p.profile ? PROFILES[p.profile].exact : true });
+const engineOf = p => ({ id: p.id, port: p.port, crsVersion: PROFILES[p.profile ?? 'crs32'].crsVersion });
 
-// ---------- policies ----------
-async function activate(policy) {
-    const json = JSON.parse(readFileSync(policy.file, 'utf8'));
-    const out = generate(json, String(policy.id), CRS);
-    const dir = join(DATA, 'engine', ENV);
-    const previous = Object.fromEntries(Object.keys(out.files).map(f => [f, existsSync(join(dir, f)) ? readFileSync(join(dir, f), 'utf8') : '']));
-    for (const [f, text] of Object.entries(out.files)) writeFileSync(join(dir, f), text);
-    const check = await validateConfig(ENV);
-    if (!check.ok) {
-        for (const [f, text] of Object.entries(previous)) writeFileSync(join(dir, f), text);
-        throw new Error(`Engine rejected the generated config; previous policy kept.\n${check.error}`);
-    }
-    await restart(ENV);
-    const probe = await inspect(ENV, { method: 'GET', path: '/', host: out.runtime.site, headers: { 'user-agent': 'waf-tester', accept: '*/*' }, body: '' });
-    if (probe.policyMarker !== String(policy.id)) throw new Error(`Engine reports policy ${probe.policyMarker}, expected ${policy.id}`);
-    db.prepare('UPDATE policies SET active = (id = ?) WHERE env = ?').run(policy.id, ENV);
-    db.prepare('UPDATE policies SET report_json = ?, runtime_json = ? WHERE id = ?').run(JSON.stringify(out.report), JSON.stringify(out.runtime), policy.id);
-    return out.report;
+function freePort() {
+    const used = new Set(db.prepare('SELECT port FROM policies WHERE port IS NOT NULL').all().map(r => r.port));
+    let port = ENGINE_PORT_BASE;
+    while (used.has(port)) port++;
+    return port;
 }
 
-async function importPolicy(text) {
+// ---------- policies ----------
+/** Generates the policy's engine config and makes sure its engine runs it. Restarts only when the config changed. */
+async function prepare(policy, { force = false } = {}) {
+    const json = JSON.parse(readFileSync(policy.file, 'utf8'));
+    const out = generate(json, String(policy.id));
+    if (!policy.port) {
+        db.prepare('UPDATE policies SET port = ? WHERE id = ?').run(freePort(), policy.id);
+        policy = getPolicy(policy.id);
+    }
+    db.prepare('UPDATE policies SET profile = ? WHERE id = ?').run(out.runtime.profile, policy.id);
+    policy = getPolicy(policy.id);
+    const engine = engineOf(policy);
+    const dir = engineDir(policy.id);
+    mkdirSync(dir, { recursive: true });
+    const previous = Object.fromEntries(Object.keys(out.files).map(f => [f, existsSync(join(dir, f)) ? readFileSync(join(dir, f), 'utf8') : null]));
+    const changed = Object.entries(out.files).some(([f, text]) => previous[f] !== text);
+    if (changed || force || !(await health(engine.port))) {
+        for (const [f, text] of Object.entries(out.files)) writeFileSync(join(dir, f), text);
+        const check = await validateConfig(engine);
+        const rollback = () => { for (const [f, text] of Object.entries(previous)) if (text !== null) writeFileSync(join(dir, f), text); };
+        if (!check.ok) {
+            rollback();
+            throw new Error(`Engine rejected the generated config for ${nameOf(policy)}; previous config kept.\n${check.error}`);
+        }
+        await restart(engine);
+        const probe = await inspect(engine, { method: 'GET', path: '/', host: out.runtime.site, headers: { 'user-agent': 'waf-tester', accept: '*/*' }, body: '' });
+        if (probe.policyMarker !== String(policy.id)) throw new Error(`Engine reports policy ${probe.policyMarker}, expected ${policy.id}`);
+    }
+    db.prepare('UPDATE policies SET report_json = ?, runtime_json = ? WHERE id = ?').run(JSON.stringify(out.report), JSON.stringify(out.runtime), policy.id);
+    return { policy: getPolicy(policy.id), report: out.report };
+}
+
+async function setSelected(id, on) {
+    const p = getPolicy(id);
+    if (!p) throw new Error('No such policy');
+    if (on) await prepare(p);
+    else await stop(engineOf(p));
+    db.prepare('UPDATE policies SET selected = ? WHERE id = ?').run(on ? 1 : 0, p.id);
+    return brief(getPolicy(p.id));
+}
+
+async function importPolicy(text, name) {
     const json = JSON.parse(text);
     const meta = normalizeExport(json);
     const hash = sha256(text);
     let row = db.prepare('SELECT * FROM policies WHERE sha256 = ?').get(hash);
+    const existed = !!row;
     if (!row) {
+        mkdirSync(join(DATA, 'policies', meta.env), { recursive: true });
         const stamp = now().replace(/[-:]/g, '').slice(0, 13).replace('T', '-');
-        const file = join(DATA, 'policies', ENV, `${stamp}_${meta.etag.slice(0, 8)}_${hash.slice(0, 8)}.json`);
+        const file = join(DATA, 'policies', meta.env, `${stamp}_${meta.etag.slice(0, 8)}_${hash.slice(0, 8)}.json`);
         writeFileSync(file, text, { mode: 0o600 });
-        const r = db.prepare('INSERT INTO policies (env, imported_at, read_from_azure, policy_name, etag, sha256, file) VALUES (?,?,?,?,?,?,?)')
-            .run(ENV, now(), meta.readFromAzure, meta.policyName, meta.etag, hash, file);
-        row = db.prepare('SELECT * FROM policies WHERE id = ?').get(r.lastInsertRowid);
+        const r = db.prepare('INSERT INTO policies (env, imported_at, read_from_azure, policy_name, etag, sha256, file, name) VALUES (?,?,?,?,?,?,?,?)')
+            .run(meta.env, now(), meta.readFromAzure, meta.policyName, meta.etag, hash, file, name || null);
+        row = getPolicy(r.lastInsertRowid);
     }
-    const report = await activate(row);
-    return { id: row.id, label: label(row), report, existed: !!row.report_json };
+    const { report } = await prepare(row);
+    db.prepare('UPDATE policies SET selected = 1 WHERE id = ?').run(row.id);
+    // A newer export of the same policy replaces the older one in "test against"; the older one stays for comparisons.
+    const older = db.prepare('SELECT * FROM policies WHERE selected = 1 AND env = ? AND policy_name = ? AND id < ?').all(meta.env, meta.policyName, row.id);
+    for (const o of older) await setSelected(o.id, false);
+    return { ...brief(getPolicy(row.id)), report, existed, replaced: older.map(brief) };
+}
+
+async function deletePolicy(id) {
+    const p = getPolicy(id);
+    if (!p) throw new Error('No such policy');
+    await stop(engineOf(p));
+    db.prepare('DELETE FROM runs WHERE policy_id = ?').run(p.id);
+    db.prepare('DELETE FROM policies WHERE id = ?').run(p.id);
+    rmSync(engineDir(p.id), { recursive: true, force: true });
+    rmSync(p.file, { force: true });
+    db.exec('VACUUM');
+    return { deleted: p.id };
 }
 
 // ---------- testing ----------
@@ -105,11 +163,13 @@ const endpointOf = path =>
 
 async function runTest(req, policy) {
     const runtime = JSON.parse(policy.runtime_json);
+    const profile = runtime.profile ?? 'crs32';
+    const CRS = buildCrsIndex(profile);
     const full = { ...req, host: runtime.site, headers: { ...req.headers, host: runtime.site } };
     const custom = evaluateCustomRules(runtime.customRules, full);
-    const engine = await inspect(ENV, { ...req, host: runtime.site });
+    const engine = await inspect(engineOf(policy), { ...req, host: runtime.site });
     const notes = [...req.notes];
-    if (engine.policyMarker !== String(policy.id)) notes.push(`Engine ran policy ${engine.policyMarker}, not ${policy.id}. Re-activate the policy.`);
+    if (engine.policyMarker !== String(policy.id)) notes.push(`Engine ran policy ${engine.policyMarker}, not ${policy.id}. Untick and tick the policy again.`);
 
     let forcedBlock = null;
     const managed = engine.matches.map(m => {
@@ -122,7 +182,7 @@ async function runTest(req, policy) {
             ...m, score, override, selector,
             group: crs?.group ?? (m.general || m.localOnly ? 'General' : ''),
             pl: crs?.pl,
-            link: crs ? `https://github.com/coreruleset/coreruleset/blob/v${CRS_VERSION}/rules/${crs.file}#L${crs.line}` : null
+            link: crs ? `https://github.com/coreruleset/coreruleset/blob/v${PROFILES[profile].crsVersion}/rules/${crs.file}#L${crs.line}` : null
         };
     });
     const score = managed.reduce((s, m) => s + m.score, 0);
@@ -135,7 +195,7 @@ async function runTest(req, policy) {
     else verdict = managedBlock ? 'block' : 'pass';
 
     let confidence = 'high';
-    if (custom.results.some(r => r.status === 'ambiguous') || managed.some(m => /^9(11|20)/.test(m.id))) confidence = 'medium';
+    if (custom.results.some(r => r.status === 'ambiguous') || managed.some(m => /^9(11|20)/.test(m.id)) || !PROFILES[profile].exact) confidence = 'medium';
     if (Buffer.byteLength(req.body) > runtime.inspectLimitBytes || custom.uncertain || notes.some(n => n.startsWith('Engine ran'))) confidence = 'low';
     if (Buffer.byteLength(req.body) > runtime.inspectLimitBytes) notes.push(`Body is larger than the ${runtime.inspectLimitBytes / 1024} KB Azure inspects.`);
     if (managed.some(m => /^9(11|20)/.test(m.id))) notes.push('Protocol/method rules (911/920) depend on headers; real browser headers may differ.');
@@ -147,76 +207,136 @@ async function runTest(req, policy) {
         managedWouldBlock: managedBlock,
         custom: custom.results, customDecision: custom.decision,
         notEvaluated: [...runtime.notEvaluated, 'Custom rules on client IP / geo and rate limits'],
-        notes, families: [...families].sort(), policy: { id: policy.id, label: label(policy) }
+        notes, families: [...families].sort(),
+        policy: { ...brief(policy), site: runtime.site, policyName: policy.policy_name, crsVersion: PROFILES[profile].crsVersion }
     };
+}
+
+/** Tests one request against several policies at once (each engine is separate, so they run in parallel). */
+const runAll = (req, policies) => Promise.all(policies.map(p => runTest(req, p)));
+
+function summarize(results) {
+    const blockedBy = results.filter(r => r.verdict === 'block').map(r => r.policy);
+    const verdict = blockedBy.length ? 'block' : results.length && results.every(r => r.verdict === 'allowed') ? 'allowed' : 'pass';
+    return { verdict, blockedBy, total: results.length };
+}
+
+function needPolicies() {
+    const policies = selectedPolicies();
+    if (!policies.length) throw new Error('No policy selected. Import a policy, or tick one under Policies.');
+    return policies;
 }
 
 /** ModSecurity arg name (arrays repeat the parent key) -> Azure dotted selector. */
 const azureSelector = name => name.split('.').filter((s, i, a) => !(i > 0 && s === a[i - 1]) && s !== 'array').join('.');
 
-function saveRun(req, result) {
-    const hash = sha256(JSON.stringify([ENV, req.method, req.path, req.headers, req.body]));
+function saveRequest(req) {
+    const hash = sha256(JSON.stringify([REQ_ENV, req.method, req.path, req.headers, req.body]));
     let row = db.prepare('SELECT id FROM requests WHERE req_hash = ?').get(hash);
     if (!row) {
         const r = db.prepare('INSERT INTO requests (created_at, env, method, path, endpoint, headers_json, body, req_hash, label) VALUES (?,?,?,?,?,?,?,?,?)')
-            .run(now(), ENV, req.method, req.path, endpointOf(req.path), JSON.stringify(req.headers), req.body, hash, req.label);
+            .run(now(), REQ_ENV, req.method, req.path, endpointOf(req.path), JSON.stringify(req.headers), req.body, hash, req.label);
         row = { id: r.lastInsertRowid };
     } else if (req.label) db.prepare('UPDATE requests SET label = ? WHERE id = ?').run(req.label, row.id);
-    db.prepare('INSERT INTO runs (request_id, policy_id, created_at, verdict, score, threshold, families, confidence, result_json) VALUES (?,?,?,?,?,?,?,?,?)')
-        .run(row.id, result.policy.id, now(), result.verdict, result.score, result.threshold, `,${result.families.join(',')},`, result.confidence, JSON.stringify(result));
     return Number(row.id);
 }
 
-// ---------- history ----------
-const LATEST = `SELECT r.*, q.method, q.path, q.endpoint, q.label, q.body, p.etag, p.read_from_azure, p.imported_at, p.sha256, p.env AS penv
-  FROM runs r JOIN requests q ON q.id = r.request_id JOIN policies p ON p.id = r.policy_id
-  WHERE r.id = (SELECT MAX(id) FROM runs WHERE request_id = q.id)`;
+function saveRuns(req, results) {
+    const requestId = saveRequest(req);
+    const ins = db.prepare('INSERT INTO runs (request_id, policy_id, created_at, verdict, score, threshold, families, confidence, result_json) VALUES (?,?,?,?,?,?,?,?,?)');
+    for (const r of results) ins.run(requestId, r.policy.id, now(), r.verdict, r.score, r.threshold, `,${r.families.join(',')},`, r.confidence, JSON.stringify(r));
+    return requestId;
+}
 
+// ---------- history ----------
+/** Latest run per (request, policy). */
+const LATEST_RUNS = `SELECT r.* FROM runs r WHERE r.id IN (SELECT MAX(id) FROM runs GROUP BY request_id, policy_id)`;
+
+/** Each saved request with its latest verdict under every policy it was tested against (selected policies first). */
 function history(qs) {
-    const where = [];
-    const args = [];
-    if (qs.get('family')) { where.push('r.families LIKE ?'); args.push(`%,${qs.get('family')},%`); }
-    if (qs.get('verdict')) { where.push('r.verdict = ?'); args.push(qs.get('verdict')); }
-    if (qs.get('endpoint')) { where.push('q.endpoint = ?'); args.push(qs.get('endpoint')); }
-    if (qs.get('policy')) { where.push('r.policy_id = ?'); args.push(Number(qs.get('policy'))); }
-    if (qs.get('from')) { where.push('r.created_at >= ?'); args.push(qs.get('from')); }
-    if (qs.get('to')) { where.push('r.created_at <= ?'); args.push(qs.get('to') + 'T23:59:59'); }
-    if (qs.get('q')) { where.push('(q.path LIKE ? OR q.body LIKE ? OR q.label LIKE ?)'); args.push(...Array(3).fill(`%${qs.get('q')}%`)); }
-    const sql = `${LATEST}${where.length ? ' AND ' + where.join(' AND ') : ''} ORDER BY r.id DESC LIMIT ?`;
-    const rows = db.prepare(sql).all(...args, Number(qs.get('limit') ?? 200));
+    const policies = new Map(db.prepare('SELECT * FROM policies').all().map(p => [p.id, p]));
+    const selected = new Set(selectedPolicies().map(p => p.id));
+    const byReq = new Map();
+    for (const r of db.prepare(LATEST_RUNS).all()) {
+        if (!policies.has(r.policy_id)) continue;
+        (byReq.get(r.request_id) ?? byReq.set(r.request_id, []).get(r.request_id)).push(r);
+    }
+    const fPolicy = qs.get('policy') ? Number(qs.get('policy')) : null;
+    const rows = [];
+    for (const q of db.prepare('SELECT * FROM requests').all()) {
+        const runs = (byReq.get(q.id) ?? []).sort((a, b) => (selected.has(b.policy_id) - selected.has(a.policy_id)) || a.policy_id - b.policy_id);
+        if (!runs.length) continue;
+        // Filters look at the chosen policy's run, else at the runs of selected policies (else all).
+        const scope = fPolicy ? runs.filter(r => r.policy_id === fPolicy) : runs.some(r => selected.has(r.policy_id)) ? runs.filter(r => selected.has(r.policy_id)) : runs;
+        if (!scope.length) continue;
+        if (qs.get('verdict') && !scope.some(r => r.verdict === qs.get('verdict'))) continue;
+        if (qs.get('family') && !scope.some(r => r.families.includes(`,${qs.get('family')},`))) continue;
+        if (qs.get('endpoint') && q.endpoint !== qs.get('endpoint')) continue;
+        const last = runs.reduce((a, r) => (r.created_at > a ? r.created_at : a), '');
+        if (qs.get('from') && last < qs.get('from')) continue;
+        if (qs.get('to') && last > qs.get('to') + 'T23:59:59') continue;
+        if (qs.get('q')) {
+            const needle = qs.get('q').toLowerCase();
+            if (![q.path, q.body, q.label].some(x => (x ?? '').toLowerCase().includes(needle))) continue;
+        }
+        rows.push({
+            requestId: q.id, created_at: last, method: q.method, path: q.path, endpoint: q.endpoint, label: q.label,
+            bodyPreview: (q.body ?? '').slice(0, 120),
+            runs: runs.map(r => {
+                const res = JSON.parse(r.result_json);
+                const p = policies.get(r.policy_id);
+                return {
+                    policyId: r.policy_id, policyName: nameOf(p), selected: selected.has(r.policy_id), verdict: r.verdict, score: r.score,
+                    rules: [...res.managed.map(m => m.id), ...res.custom.filter(c => c.status === 'matched' && c.action !== 'Log').map(c => c.name)]
+                };
+            })
+        });
+    }
+    rows.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
     const endpoints = db.prepare('SELECT DISTINCT endpoint FROM requests ORDER BY endpoint').all().map(r => r.endpoint);
+    return { rows: rows.slice(0, Number(qs.get('limit') ?? 200)), endpoints };
+}
+
+/** A saved request and its latest results: under the selected policies, or every policy it was tested against. */
+function historyItem(id) {
+    const req = db.prepare('SELECT * FROM requests WHERE id = ?').get(id);
+    if (!req) throw new Error('Not found');
+    const selected = new Set(selectedPolicies().map(p => p.id));
+    let runs = db.prepare(`${LATEST_RUNS} AND r.request_id = ? ORDER BY r.policy_id`).all(id).filter(r => getPolicy(r.policy_id));
+    if (runs.some(r => selected.has(r.policy_id))) runs = runs.filter(r => selected.has(r.policy_id));
+    const results = runs.map(r => JSON.parse(r.result_json));
     return {
-        rows: rows.map(r => {
-            const res = JSON.parse(r.result_json);
-            return {
-                requestId: r.request_id, created_at: r.created_at, method: r.method, path: r.path, endpoint: r.endpoint, label: r.label,
-                verdict: r.verdict, score: r.score, confidence: r.confidence, policyId: r.policy_id,
-                rules: [...res.managed.map(m => m.id), ...res.custom.filter(c => c.status === 'matched' && c.action !== 'Log').map(c => c.name)],
-                bodyPreview: (r.body ?? '').slice(0, 120)
-            };
-        }),
-        endpoints
+        request: { method: req.method, path: req.path, headers: JSON.parse(req.headers_json), body: req.body, label: req.label },
+        results, summary: summarize(results)
     };
 }
 
-async function rerun() {
-    const policy = activePolicy();
-    const reqs = db.prepare('SELECT * FROM requests WHERE env = ?').all(ENV);
+/** Re-runs every saved request against the given policies (default: the selected ones). Engines of unselected policies are started for the run. */
+async function rerun(ids) {
+    const policies = ids?.length ? ids.map(getPolicy).filter(Boolean) : needPolicies();
+    for (const p of policies) await prepare(p);
+    const reqs = db.prepare('SELECT * FROM requests').all();
+    const counts = Object.fromEntries(policies.map(p => [p.id, { ...brief(getPolicy(p.id)), block: 0, pass: 0, allowed: 0 }]));
+    const fresh = policies.map(p => getPolicy(p.id));
     for (const q of reqs) {
         const req = { method: q.method, path: q.path, headers: JSON.parse(q.headers_json), body: q.body, label: q.label, notes: [] };
-        saveRun(req, await runTest(req, policy));
+        const results = await runAll(req, fresh);
+        saveRuns(req, results);
+        for (const r of results) counts[r.policy.id][r.verdict]++;
     }
-    const prev = db.prepare('SELECT id FROM policies WHERE env = ? AND id <> ? ORDER BY id DESC').get(ENV, policy.id);
-    return { count: reqs.length, newPolicy: policy.id, oldPolicy: prev?.id ?? null };
+    for (const p of fresh) if (!p.selected) await stop(engineOf(p));
+    return { count: reqs.length, policies: Object.values(counts) };
 }
 
+/** How the verdicts of saved requests differ between policy b (newer) and a (older). */
 function diff(newId, oldId) {
     const latestFor = db.prepare('SELECT * FROM runs WHERE request_id = ? AND policy_id = ? ORDER BY id DESC LIMIT 1');
-    const out = { newlyBlocked: [], newlyPassing: [], rulesChanged: [] };
-    for (const q of db.prepare('SELECT * FROM requests WHERE env = ?').all(ENV)) {
+    const out = { newlyBlocked: [], newlyPassing: [], rulesChanged: [], compared: 0 };
+    for (const q of db.prepare('SELECT * FROM requests').all()) {
         const a = latestFor.get(q.id, newId);
         const b = latestFor.get(q.id, oldId);
         if (!a || !b) continue;
+        out.compared++;
         const ids = r => JSON.parse(r.result_json).managed.map(m => m.id).sort();
         const item = { requestId: q.id, method: q.method, path: q.path, label: q.label, from: b.verdict, to: a.verdict, before: ids(b), after: ids(a) };
         if (a.verdict === 'block' && b.verdict !== 'block') out.newlyBlocked.push(item);
@@ -264,7 +384,8 @@ function applyVariant(req, from, to) {
 }
 
 async function explain(input) {
-    const policy = activePolicy();
+    const policy = input.policyId ? getPolicy(input.policyId) : needPolicies()[0];
+    if (!policy) throw new Error('No such policy');
     const req = normalizeRequest(input.request);
     const snippet = input.matched;
     if (!snippet) throw new Error('No matched text to vary.');
@@ -275,23 +396,26 @@ async function explain(input) {
         const r = await runTest(variant, policy);
         results.push({ ...v, verdict: r.verdict, score: r.score, stillFires: r.managed.some(m => m.id === input.ruleId && (!input.variable || m.variable === input.variable)), rules: r.managed.map(m => m.id) });
     }
-    return { snippet, results };
+    return { snippet, results, policy: brief(policy) };
 }
 
 async function batch(input) {
-    const policy = activePolicy();
-    if (!policy) throw new Error('Import a policy first.');
+    const policies = needPolicies();
     const out = [];
     for (const raw of (input.requests ?? []).slice(0, 1000)) {
         try {
             const req = normalizeRequest({ ...raw, label: input.label });
-            const r = await runTest(req, policy);
-            out.push({ requestId: saveRun(req, r), method: req.method, path: req.path, verdict: r.verdict, score: r.score, rules: [...r.managed.map(m => m.id), ...(r.customDecision?.action === 'Block' ? [r.customDecision.rule] : [])] });
+            const results = await runAll(req, policies);
+            const summary = summarize(results);
+            out.push({
+                requestId: saveRuns(req, results), method: req.method, path: req.path, verdict: summary.verdict,
+                perPolicy: results.map(r => ({ policyId: r.policy.id, policyName: r.policy.name, verdict: r.verdict, score: r.score, rules: [...r.managed.map(m => m.id), ...(r.customDecision?.action === 'Block' ? [r.customDecision.rule] : [])] }))
+            });
         } catch (e) {
             out.push({ method: raw.method, path: raw.path, error: e.message });
         }
     }
-    return { results: out };
+    return { results: out, policies: policies.map(brief) };
 }
 
 // ---------- http ----------
@@ -310,22 +434,34 @@ const send = (res, code, data, type = 'application/json') => {
 const routes = {
     'GET /': (q, res) => send(res, 200, readFileSync(join(ROOT, 'public/index.html')), 'text/html; charset=utf-8'),
     'GET /api/status': async () => {
-        const p = activePolicy();
-        return { engine: await health(), alertKey: alertKeyAvailable(), policy: p ? { id: p.id, label: label(p), report: JSON.parse(p.report_json ?? '{}') } : null, crs: CRS_VERSION };
+        const engines = await Promise.all(selectedPolicies().map(async p => ({ ...brief(p), ok: await health(p.port) })));
+        return { engines, alertKey: alertKeyAvailable() };
     },
-    'GET /api/policies': () => db.prepare('SELECT * FROM policies ORDER BY id DESC').all().map(p => ({ id: p.id, label: label(p), active: !!p.active, name: p.policy_name })),
-    'POST /api/policies/import': async (q, res, body) => importPolicy(body),
-    'POST /api/policies/activate': async (q, res, body) => {
-        const p = db.prepare('SELECT * FROM policies WHERE id = ?').get(Number(JSON.parse(body).id));
-        if (!p) throw new Error('No such policy');
-        return { report: await activate(p) };
+    'GET /api/policies': () => db.prepare('SELECT * FROM policies ORDER BY id DESC').all().map(p => {
+        const rep = JSON.parse(p.report_json ?? '{}');
+        const rt = JSON.parse(p.runtime_json ?? '{}');
+        return {
+            ...brief(p), selected: !!p.selected, policyName: p.policy_name, site: rt.site ?? rep.site, port: p.port,
+            profileName: rep.profileName ?? PROFILES.crs32.name, exclusions: rep.exclusions?.length ?? null, disabled: rep.disabledCount ?? null, notes: rep.notes ?? []
+        };
+    }),
+    'POST /api/policies/import': async (q, res, body) => importPolicy(body, q.get('name')),
+    'POST /api/policies/select': async (q, res, body) => {
+        const { id, selected } = JSON.parse(body);
+        return setSelected(id, !!selected);
     },
+    'POST /api/policies/rename': (q, res, body) => {
+        const { id, name } = JSON.parse(body);
+        if (!getPolicy(id)) throw new Error('No such policy');
+        db.prepare('UPDATE policies SET name = ? WHERE id = ?').run(String(name ?? '').trim().slice(0, 60) || null, Number(id));
+        return brief(getPolicy(id));
+    },
+    'DELETE /api/policies': q => deletePolicy(Number(q.get('id'))),
     'POST /api/test': async (q, res, body) => {
-        const policy = activePolicy();
-        if (!policy) throw new Error('Import a policy first.');
+        const policies = needPolicies();
         const req = normalizeRequest(JSON.parse(body));
-        const result = await runTest(req, policy);
-        return { ...result, requestId: saveRun(req, result), sent: { method: req.method, path: req.path, headers: req.headers } };
+        const results = await runAll(req, policies);
+        return { requestId: saveRuns(req, results), sent: { method: req.method, path: req.path, headers: req.headers }, summary: summarize(results), results };
     },
     // Decrypts a pasted Slack alert in memory; nothing is stored until the request is tested.
     'POST /api/alert/decrypt': (q, res, body) => {
@@ -334,12 +470,7 @@ const routes = {
         return decryptEnvelope(envelope);
     },
     'GET /api/history': q => history(q),
-    'GET /api/history/item': q => {
-        const r = db.prepare(`${LATEST} AND q.id = ?`).get(Number(q.get('id')));
-        if (!r) throw new Error('Not found');
-        const req = db.prepare('SELECT * FROM requests WHERE id = ?').get(r.request_id);
-        return { request: { method: req.method, path: req.path, headers: JSON.parse(req.headers_json), body: req.body, label: req.label }, result: JSON.parse(r.result_json) };
-    },
+    'GET /api/history/item': q => historyItem(Number(q.get('id'))),
     'DELETE /api/history': q => {
         const days = Number(q.get('olderThanDays') ?? NaN);
         const id = Number(q.get('id') ?? NaN);
@@ -352,11 +483,11 @@ const routes = {
         db.exec('DELETE FROM runs WHERE request_id NOT IN (SELECT id FROM requests); VACUUM;');
         return { deleted: n };
     },
-    'POST /api/rerun': () => rerun(),
+    'POST /api/rerun': (q, res, body) => rerun(body ? JSON.parse(body).policies : null),
     'POST /api/explain': (q, res, body) => explain(JSON.parse(body)),
     'POST /api/batch': (q, res, body) => batch(JSON.parse(body)),
     'GET /api/policies/diff': q => {
-        const file = id => db.prepare('SELECT file FROM policies WHERE id = ?').get(Number(id))?.file;
+        const file = id => getPolicy(id)?.file;
         const [a, b] = [file(q.get('a')), file(q.get('b'))];
         if (!a || !b) throw new Error('Pick two imported policies.');
         return diffPolicies(JSON.parse(readFileSync(a, 'utf8')), JSON.parse(readFileSync(b, 'utf8')));
@@ -376,11 +507,20 @@ createServer(async (req, res) => {
     } catch (e) {
         send(res, 400, { error: e.message });
     }
-}).listen(PORT, '127.0.0.1', () => {
+}).listen(PORT, '127.0.0.1', async () => {
     console.log(`waf-tester on http://127.0.0.1:${PORT}`);
-    ensureUp(ENV).then(s => console.log(`engine ${s}`), e => console.error(`Engine not available: ${e.message}. Is Docker running? (colima start)`));
+    await removeLegacyEngine();
+    for (const p of selectedPolicies()) {
+        try {
+            await prepare(p);
+            console.log(`engine for ${nameOf(p)} ready on 127.0.0.1:${getPolicy(p.id).port}`);
+        } catch (e) {
+            console.error(`Engine for ${nameOf(p)} not available: ${e.message}. Is Docker running? (colima start)`);
+        }
+    }
 });
 
-// CLI: node server.js --import <export.json>  (imports, activates, then keeps serving)
+// CLI: node server.js --import <export.json> [--name <name>]  (imports and selects, then keeps serving)
 const i = process.argv.indexOf('--import');
-if (i > 0) importPolicy(readFileSync(process.argv[i + 1], 'utf8')).then(r => console.log('Imported', r.label), e => console.error(e.message));
+const n = process.argv.indexOf('--name');
+if (i > 0) importPolicy(readFileSync(process.argv[i + 1], 'utf8'), n > 0 ? process.argv[n + 1] : null).then(r => console.log('Imported', r.label), e => console.error(e.message));

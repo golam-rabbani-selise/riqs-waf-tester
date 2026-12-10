@@ -44,7 +44,10 @@ for (const [name, body, verdict, ids] of CASES) {
 // Stage (Microsoft DRS 2.2, approximated with CRS 3.3 at PL2). Skipped when no stage policy is ticked.
 const STAGE_CASES = [
     ['stage: DRS disables 931130 by default, so off-domain links pass', { Condition: { Website: 'https://example.atlassian.net/wiki/pages/1/Page' } }, 'pass', []],
-    ['stage: script tag blocks (941110 + PL2 942130)', { Notes: '<script>alert(1)</script>' }, 'block', ['941110', '942130']],
+    ['stage: script tag blocks (941110)', { Notes: '<script>alert(1)</script>' }, 'block', ['941110']],
+    // Probed on real stage 2026-12-09: plain paragraphs pass (942130 doesn't fire there); u-umlaut followed by '>' blocks (941310).
+    ['stage: plain paragraph passes', { Notes: '<p>Zeile eins</p><p>Zeile zwei</p>' }, 'pass', []],
+    ['stage: umlaut before a tag blocks (941310)', { WafProbe: '<p>Prüfung</p>' }, 'block', ['941310']],
     ['stage: capitalised command word blocks (CRS 3.3 932110)', { Notes: 'Partner & More details' }, 'block', ['932110']]
 ];
 const stageTicked = await fetch(`${BASE}/api/policies`).then(r => r.json()).then(ps => ps.some(p => p.selected && p.env === 'stage')).catch(() => false);

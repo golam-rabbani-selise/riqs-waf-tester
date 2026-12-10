@@ -31,7 +31,8 @@ test('DRS 2.x: CRS 3.3 at PL2, PL3+ and 913 removed, disabled rules honoured', (
     const removed = removedBy(out);
     const idx = buildCrsIndex('drs2');
     assert.ok(removed.includes('931130')); // disabled by the policy
-    assert.ok(!removed.includes('942130')); // PL2 runs
+    assert.ok(!removed.includes('942200')); // PL2 runs unless the export disables it
+    assert.ok(removed.includes('942130') && removed.includes('932200')); // don't block on real stage (probed 2026-12-09)
     assert.ok(removed.includes('942420')); // PL3
     assert.ok(Object.values(idx).every(r => r.groupNo !== '913'));
     assert.doesNotMatch(out.files['setup.conf'], /REQUEST-913/);
@@ -47,4 +48,20 @@ test('DRS group names in exclusions map to CRS groups', () => {
     }]), 't');
     const ex = out.report.exclusions[0];
     assert.ok(Array.isArray(ex.rules) && ex.rules.includes('932100') && ex.rules.every(id => id.startsWith('932')));
+});
+
+test('temporary local exclusions: field pairs and whole rules, marked as not in Azure, skipped when the rule is off', () => {
+    const sets = [{ ruleSetType: 'Microsoft_DefaultRuleSet', ruleSetVersion: '2.2', computedDisabledRules: [{ ruleGroupName: 'RFI', rules: [931130] }] }];
+    const out = generate(exportOf(sets), 't', [
+        { rule: '941310', variable: 'RequestArgNames', selector: 'CasePayload.Remarks' },
+        { rule: '932100', variable: '', selector: '' },
+        { rule: '931130', variable: 'RequestArgNames', selector: 'X' } // disabled anyway
+    ]);
+    const conf = out.files['policy-after.conf'];
+    assert.match(conf, /NOT part of the Azure policy/);
+    assert.match(conf, /SecRuleUpdateTargetById 941310 "!ARGS:\/\(\?i\)\^\(\?:array\\x2e\)\*CasePayload/);
+    assert.match(conf, /^SecRuleRemoveById 932100$/m);
+    assert.doesNotMatch(conf, /SecRuleUpdateTargetById 931130/);
+    assert.equal(out.report.assumed, 2);
+    assert.doesNotMatch(generate(exportOf(sets), 't').files['policy-after.conf'], /NOT part of the Azure policy/);
 });

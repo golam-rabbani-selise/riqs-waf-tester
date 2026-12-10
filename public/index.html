@@ -272,8 +272,36 @@
   .pdetail-body { padding: 0 12px 10px; }
   .runs-cell { display: flex; flex-direction: column; gap: 3px; }
   .run-line { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+  .more-badge {
+    display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+    background: var(--surface-2); border: 1px solid var(--line-strong); color: var(--ink-2); cursor: default;
+  }
+  .more-badge:hover, .more-badge:focus-visible { background: var(--hover); color: var(--ink); }
+  #ruleTip {
+    position: fixed; z-index: 1000; max-width: 360px; padding: 8px 10px; border-radius: 8px; background: var(--surface);
+    border: 1px solid var(--line-strong); box-shadow: 0 8px 24px rgba(0,0,0,.18); font-size: 12px; cursor: auto;
+  }
+  #ruleTip .tip-rules { font-family: var(--mono, ui-monospace, monospace); user-select: text; white-space: normal; word-break: break-word; line-height: 1.6; }
+  #ruleTip .tip-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 4px; color: var(--ink-2); }
   .run-line .pname { color: var(--ink-2); font-size: 12px; min-width: 64px; }
   .run-line.unticked { opacity: 0.55; }
+  [hidden] { display: none !important; }
+  .scan-wrap { max-height: 62vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .scan-grid { border-collapse: separate; border-spacing: 0; font-size: 11.5px; }
+  .scan-grid th, .scan-grid td { padding: 3px 5px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .scan-grid thead th { position: sticky; top: 0; background: var(--surface); z-index: 2; vertical-align: bottom; height: 130px; }
+  .scan-grid thead th .rot { writing-mode: vertical-rl; transform: rotate(180deg); font-weight: 600; }
+  .scan-grid tbody th { text-transform: none; letter-spacing: 0; position: sticky; left: 0; background: var(--surface); text-align: left; font-family: var(--mono, ui-monospace, monospace); font-weight: 500; z-index: 1; }
+  .scan-grid td { text-align: center; min-width: 26px; }
+  .scan-grid td.hit { background: color-mix(in srgb, var(--bad, #c62828) 18%, transparent); color: var(--bad, #c62828); font-weight: 700; cursor: help; }
+  #polMsg .chip, #expDlg .chip, #repDlg .chip { white-space: nowrap; }
+  .pager { display: flex; align-items: center; gap: 8px; margin-top: 10px; justify-content: flex-end; }
+  .pager select { width: auto; }
+  .btn-like {
+    display: inline-flex; align-items: center; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line-strong);
+    background: var(--surface-2); color: var(--ink); text-decoration: none; font: inherit; font-weight: 600; font-size: 13px;
+  }
+  .btn-like:hover { background: var(--hover); }
   .policy-field {
     display: inline-flex;
     align-items: center;
@@ -1080,6 +1108,60 @@
   </div>
 </dialog>
 
+<dialog id="scanDlg" style="width:min(1400px, 97vw)">
+  <h2>Field scan</h2>
+  <p class="muted">Puts ordinary inputs that WAF rules tend to mistake for attacks (rich text with ü, <code>|</code> lists, links, <code>&amp; more</code>, …)
+    into every user-typed field of every POST endpoint, and tests them against the ticked policies on the local engines.
+    Fields come from the backend's request classes (<code>../l3-net-ipex-business</code>) and from the structure of saved requests (paths only).
+    Azure exclusions match field names on any path, so each name is tested once. Values are synthetic; nothing is sent anywhere.
+    A red cell means that input alone in that field would be blocked. Some fields can't hold some inputs in the app (e.g. validated e-mail fields); judge those yourself.</p>
+  <div id="scanOut" class="cmp-out"></div>
+  <p id="scanErr" class="err" role="alert"></p>
+  <div class="dlg-actions">
+    <a id="scanCsv" class="btn-like" href="/api/fieldscan.csv" download hidden>Download CSV</a>
+    <button id="scanRun" type="button" class="primary">Run scan</button>
+    <button id="scanClose" type="button">Close</button>
+  </div>
+</dialog>
+
+<dialog id="repDlg" style="width:min(900px, 95vw)">
+  <h2>Replay prod cases</h2>
+  <p class="muted">Reads insurance cases last updated in the date range from prod, with your own login (read-only <code>GetInsuranceCase</code>
+    queries, one page at a time), builds the body the case edit screen would send to <code>ProcessCaseInfo</code>, and tests it against
+    the ticked policies. Blocked cases are kept in history; passing ones are only counted. Your login stays in memory for this job only.</p>
+  <div id="repForm">
+    <label for="repLogin">Login: in prod, open DevTools → Network, right-click any <code>business-pcx</code> request → Copy as cURL (bash), and paste it here. A bare bearer token also works.</label>
+    <textarea id="repLogin" rows="4" spellcheck="false" autocomplete="off" placeholder="curl 'https://app.ipex.ch/api/business-pcx/...' -H 'authorization: bearer ...'"></textarea>
+    <div class="row" style="display:flex; gap:12px; align-items:end; margin-top:8px; flex-wrap:wrap">
+      <div><label for="repFrom">Last updated from</label><input id="repFrom" type="date"></div>
+      <div><label for="repTo">to (the day the WAF went live)</label><input id="repTo" type="date"></div>
+      <span class="muted" style="font-size:12px">The "to" day is not included.</span>
+    </div>
+  </div>
+  <div id="repOut" class="cmp-out" style="margin-top:10px"></div>
+  <p id="repErr" class="err" role="alert"></p>
+  <div class="dlg-actions">
+    <button id="repStop" type="button" hidden>Stop</button>
+    <button id="repResume" type="button" hidden>Resume</button>
+    <button id="repStart" type="button" class="primary">Start replay</button>
+    <button id="repHistory" type="button" hidden>Show blocked in history</button>
+    <button id="repClose" type="button">Close</button>
+  </div>
+</dialog>
+
+<dialog id="expDlg" style="width:min(1100px, 95vw)">
+  <h2>Blocked fields for DevSecOps</h2>
+  <p class="muted">Blocked requests in the current history filter, grouped by policy, rule and field. It holds no payload values, matched text or labels,
+    so it can be shared. Send example values by DM if DevSecOps asks. "Tested" times are when the tester ran the request, not when prod blocked it.</p>
+  <div id="expOut" class="cmp-out"></div>
+  <div id="expAssume" class="muted" style="font-size:12.5px; margin-top:10px"></div>
+  <div class="dlg-actions">
+    <button id="expCopy" type="button">Copy as text</button>
+    <a id="expCsv" class="btn-like" href="#" download>Download CSV</a>
+    <button id="expClose" type="button" class="primary">Close</button>
+  </div>
+</dialog>
+
 <dialog id="alertDlg">
   <h2>Paste from a Slack WAF alert</h2>
   <p class="muted">Paste the alert's <b>Encrypted payload</b> code blocks, or the whole message. Large alerts come as several messages
@@ -1227,6 +1309,9 @@
       </div>
       <div class="hist-actions">
         <span id="histMsg" class="muted"></span>
+        <button id="scanBtn" type="button" title="Put ordinary but risky inputs into every user-typed field and see which policy blocks which field">Field scan…</button>
+        <button id="replayBtn" type="button" title="Test real prod cases, saved before the WAF went live, against the ticked policies">Replay prod cases…</button>
+        <button id="exportBtn" type="button" title="Blocked requests in the current filter, grouped by policy, rule and field. No payload values.">Export blocked fields…</button>
         <button id="rerunBtn" type="button">Re-run history against ticked policies</button>
         <div class="purge-group">
           <span class="muted">Purge older than</span>
@@ -1283,6 +1368,13 @@
         </thead>
         <tbody id="histBody"></tbody>
       </table>
+    </div>
+    <div class="pager">
+      <button id="pgPrev" type="button" class="btn-sm" aria-label="Previous page">‹ Prev</button>
+      <span id="pgInfo" class="muted num"></span>
+      <button id="pgNext" type="button" class="btn-sm" aria-label="Next page">Next ›</button>
+      <label class="muted" for="pgSize" style="margin-left:12px">Rows</label>
+      <select id="pgSize" aria-label="Rows per page"><option>25</option><option selected>50</option><option>100</option><option>200</option></select>
     </div>
   </section>
 </main>
@@ -1435,9 +1527,33 @@ function renderPolicies() {
       el('div', { class: 'pol-meta' },
         el('div', {}, el('b', {}, p.policyName), ` · ${p.env} · ${p.site ?? '—'}`),
         el('div', {}, `${p.profileName}${p.exclusions != null ? ` · ${p.exclusions} exclusions · ${p.disabled} rules disabled` : ''} · exported ${p.label.split(' · ').slice(-2).join(' · etag ')}`),
-        p.exact ? null : el('div', { class: 'warnline' }, 'Approximate: CRS 3.3 stands in for Microsoft DRS; Microsoft-only rules are not evaluated.')),
+        p.exact ? null : el('div', { class: 'warnline' }, 'Approximate: CRS 3.3 stands in for Microsoft DRS; Microsoft-only rules are not evaluated.'),
+        p.assumed ? el('div', { class: 'warnline' }, `${p.assumed} temporary exclusion${p.assumed === 1 ? '' : 's'} in the tester only (not in Azure). `,
+          el('button', { type: 'button', class: 'btn-sm', onclick: () => showAssumed(p) }, 'Show'), ' ',
+          el('button', { type: 'button', class: 'btn-sm', onclick: async () => {
+            if (!confirm(`Remove all ${p.assumed} temporary exclusions from ${p.name}? Its engine restarts.`)) return;
+            $('polMsg').textContent = `Restarting ${p.name}…`;
+            try { await api(`/api/assumed?policy=${p.id}`, { method: 'DELETE' }); $('polMsg').textContent = ''; } catch (e) { $('polMsg').textContent = e.message; }
+            await loadStatus(); renderPolicies();
+          } }, 'Remove all')) : null),
       del ?? el('span', { class: 'muted', style: 'font-size:12px' }, p.port ? `engine :${p.port}` : ''));
   }) : [el('p', { class: 'muted' }, 'No policies yet. Import a policy export from DevSecOps.')]));
+}
+
+async function showAssumed(p) {
+  const list = await api(`/api/assumed?policy=${p.id}`);
+  $('polMsg').replaceChildren(el('div', { class: 'table-wrap', style: 'max-height:260px; overflow:auto; margin-top:8px' }, el('table', {},
+    el('thead', {}, el('tr', {}, ['Rule', 'Field', 'Requests', 'Added', ''].map(h => el('th', {}, h)))),
+    el('tbody', {}, list.map(a => el('tr', {},
+      el('td', {}, el('span', { class: 'chip mono' }, a.rule)),
+      el('td', { class: 'mono', style: 'font-size:12px' }, a.variable ? a.selector : 'whole rule (field not known)'),
+      el('td', { class: 'mono num' }, String(a.requests)),
+      el('td', { class: 'mono', style: 'font-size:12px' }, a.created_at.slice(0, 16).replace('T', ' ')),
+      el('td', {}, el('button', { type: 'button', class: 'btn-sm', onclick: async () => {
+        $('polMsg').textContent = `Restarting ${p.name}…`;
+        try { await api(`/api/assumed?policy=${p.id}&id=${a.id}`, { method: 'DELETE' }); } catch (e) { $('polMsg').textContent = e.message; return; }
+        await loadStatus(); renderPolicies(); showAssumed(policies.find(x => x.id === p.id) ?? p);
+      } }, 'Remove'))))))));
 }
 
 $('policiesBtn').addEventListener('click', () => { $('polMsg').textContent = ''; renderPolicies(); $('polDlg').showModal(); });
@@ -1487,6 +1603,7 @@ async function runTest() {
     selectedRequestId = r.requestId ?? null;
     const cut = alertCut && alertCut.body === $('body').value ? alertCut : null;
     renderResults(r, cut);
+    histOffset = 0;
     loadHistory();
   } catch (e) {
     $('result').replaceChildren(
@@ -1735,17 +1852,80 @@ function copyExclusion(e, m, r) {
 }
 
 // ---------- History ----------
-async function loadHistory() {
+let histOffset = 0;
+const filterQs = () => {
   const qs = new URLSearchParams();
   for (const [k, id] of [['family', 'fFamily'], ['verdict', 'fVerdict'], ['endpoint', 'fEndpoint'], ['policy', 'fPolicy'], ['from', 'fFrom'], ['to', 'fTo'], ['q', 'fQ']]) {
     if ($(id).value) qs.set(k, $(id).value);
   }
-  const h = await api('/api/history?' + qs);
+  return qs;
+};
+
+// Rule chips in history: the first few, then "+N others"; hovering the badge shows every rule in a copyable tooltip.
+const RULES_SHOWN = 3;
+function ruleList(rules) {
+  const ids = [...new Set(rules)];
+  if (!ids.length) return el('span', { class: 'muted' }, '–');
+  // Hiding a single rule saves no space, so up to RULES_SHOWN + 1 are all shown.
+  if (ids.length <= RULES_SHOWN + 1) return ids.map(id => el('span', { class: 'chip mono' }, id));
+  const chips = ids.slice(0, RULES_SHOWN).map(id => el('span', { class: 'chip mono' }, id));
+  const more = ids.length - RULES_SHOWN;
+  const badge = el('span', { class: 'more-badge', tabindex: '0', 'aria-label': `${ids.length} rules: ${ids.join(', ')}` }, `+${more} other${more === 1 ? '' : 's'}`);
+  badge.addEventListener('mouseenter', () => showRuleTip(badge, ids));
+  badge.addEventListener('focus', () => showRuleTip(badge, ids));
+  badge.addEventListener('mouseleave', hideRuleTipSoon);
+  badge.addEventListener('blur', hideRuleTipSoon);
+  badge.addEventListener('click', e => e.stopPropagation());
+  return [...chips, badge];
+}
+let ruleTipTimer = null;
+function ruleTip() {
+  let t = $('ruleTip');
+  if (!t) {
+    t = el('div', { id: 'ruleTip', role: 'tooltip', hidden: true });
+    t.addEventListener('mouseenter', () => clearTimeout(ruleTipTimer));
+    t.addEventListener('mouseleave', hideRuleTipSoon);
+    for (const ev of ['click', 'mousedown']) t.addEventListener(ev, e => e.stopPropagation());
+    document.body.append(t);
+  }
+  return t;
+}
+function showRuleTip(anchor, ids) {
+  clearTimeout(ruleTipTimer);
+  const t = ruleTip();
+  const copy = el('button', { type: 'button', class: 'btn-sm' }, 'Copy');
+  copy.addEventListener('click', () => navigator.clipboard.writeText(ids.join(', ')).then(() => { copy.textContent = 'Copied'; }));
+  t.replaceChildren(el('div', { class: 'tip-head' }, `${ids.length} rules`, copy), el('div', { class: 'tip-rules' }, ids.join(', ')));
+  t.hidden = false;
+  const a = anchor.getBoundingClientRect(), r = t.getBoundingClientRect();
+  const below = a.bottom + 6 + r.height < innerHeight;
+  t.style.top = `${below ? a.bottom + 6 : Math.max(6, a.top - 6 - r.height)}px`;
+  t.style.left = `${Math.max(6, Math.min(a.left, innerWidth - r.width - 6))}px`;
+}
+function hideRuleTipSoon() {
+  clearTimeout(ruleTipTimer);
+  ruleTipTimer = setTimeout(() => { const t = $('ruleTip'); if (t) t.hidden = true; }, 250);
+}
+addEventListener('scroll', () => { const t = $('ruleTip'); if (t) t.hidden = true; }, true);
+
+async function loadHistory() {
+  const qs = filterQs();
+  qs.set('limit', $('pgSize').value);
+  qs.set('offset', String(histOffset));
+  let h = await api('/api/history?' + qs);
+  if (!h.rows.length && h.total && histOffset >= h.total) {
+    histOffset = Math.max(0, Math.floor((h.total - 1) / h.limit) * h.limit);
+    qs.set('offset', String(histOffset));
+    h = await api('/api/history?' + qs);
+  }
+  $('pgInfo').textContent = h.total ? `${h.offset + 1}–${h.offset + h.rows.length} of ${h.total}` : '0 of 0';
+  $('pgPrev').disabled = h.offset === 0;
+  $('pgNext').disabled = h.offset + h.rows.length >= h.total;
   const current = $('fEndpoint').value;
   $('fEndpoint').replaceChildren(
     el('option', { value: '' }, 'any'),
     ...h.endpoints.map(ep => el('option', { value: ep, ...(ep === current ? { selected: '' } : {}) }, ep)));
-  $('histCount').textContent = String(h.rows.length);
+  $('histCount').textContent = String(h.total);
   $('histBody').replaceChildren(...h.rows.map(r => el('tr', {
     class: 'click' + (r.requestId === selectedRequestId ? ' is-selected' : ''),
     onclick: () => loadItem(r.requestId)
@@ -1758,7 +1938,7 @@ async function loadHistory() {
       el('span', { class: `vbadge vb-${x.verdict}` }, x.verdict),
       el('span', { class: 'mono num muted' }, String(x.score)))))),
     el('td', {}, el('div', { class: 'runs-cell' }, r.runs.map(x => el('div', { class: 'run-line' + (x.selected ? '' : ' unticked') },
-      x.rules.length ? x.rules.map(id => el('span', { class: 'chip mono' }, id)) : el('span', { class: 'muted' }, '–'))))),
+      ruleList(x.rules))))),
     el('td', { class: 'preview-cell' },
       r.label ? el('span', { class: 'preview-label' }, r.label) : null,
       el('span', { class: 'mono muted' }, r.bodyPreview)),
@@ -1798,12 +1978,204 @@ async function loadItem(id) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-$('filterBtn').addEventListener('click', loadHistory);
-for (const id of ['fFamily', 'fVerdict', 'fEndpoint', 'fPolicy']) $(id).addEventListener('change', loadHistory);
-$('fQ').addEventListener('keydown', e => e.key === 'Enter' && loadHistory());
+const reloadFromStart = () => { histOffset = 0; loadHistory(); };
+$('filterBtn').addEventListener('click', reloadFromStart);
+for (const id of ['fFamily', 'fVerdict', 'fEndpoint', 'fPolicy', 'pgSize']) $(id).addEventListener('change', reloadFromStart);
+$('fQ').addEventListener('keydown', e => e.key === 'Enter' && reloadFromStart());
 $('clearFiltersBtn').addEventListener('click', () => {
   for (const id of ['fFamily', 'fVerdict', 'fEndpoint', 'fPolicy', 'fFrom', 'fTo', 'fQ']) $(id).value = '';
-  loadHistory();
+  reloadFromStart();
+});
+$('pgPrev').addEventListener('click', () => { histOffset = Math.max(0, histOffset - Number($('pgSize').value)); loadHistory(); });
+$('pgNext').addEventListener('click', () => { histOffset += Number($('pgSize').value); loadHistory(); });
+
+// ---------- Field scan ----------
+let scanTimer = null;
+const shortField = f => f.replace(/^CasePayload\./, '');
+function renderScan(st) {
+  $('scanRun').disabled = st.status === 'running';
+  $('scanRun').textContent = st.status === 'running' ? `Scanning… ${st.done ?? 0}/${st.total ?? ''}` : st.report ? 'Run again' : 'Run scan';
+  $('scanErr').textContent = st.error ?? '';
+  const rep = st.report;
+  $('scanCsv').hidden = !rep;
+  if (!rep) return $('scanOut').replaceChildren(el('p', { class: 'muted', style: 'margin:0' }, 'No scan yet. Tick the policies to check, then Run scan.'));
+  const pats = st.patterns.filter(p => rep.patterns.includes(p.id));
+  const short = Object.fromEntries(rep.policies.map(p => [p.name, p.env === 'prod' ? 'P' : p.env === 'stage' ? 'S' : p.name[0].toUpperCase()]));
+  const cell = new Map(); // field|patternLabel -> [{policy, rule}]
+  for (const r of rep.rows) for (const pl of r.patterns) {
+    const k = `${r.field}|${pl}`;
+    (cell.get(k) ?? cell.set(k, []).get(k)).push(r);
+  }
+  const hitFields = new Set(rep.rows.map(r => r.field));
+  const allFields = rep.fields.map(f => (typeof f === 'string' ? { selector: f, endpoints: [] } : f));
+  const typed = $('scanFilter')?.value ?? '';
+  const needle = typed.toLowerCase();
+  const fields = allFields.filter(f => hitFields.has(f.selector) && (!needle || f.selector.toLowerCase().includes(needle) || f.endpoints.some(e => e.toLowerCase().includes(needle))));
+  const endpointName = e => e.replace('/api/business-pcx/PCXWebService/', '');
+  const filter = el('input', { id: 'scanFilter', type: 'search', placeholder: 'Filter by field or endpoint, e.g. Remarks or UpsertApprovedAuditScopeCondition', value: typed, style: 'width:420px; margin:0 0 6px' });
+  filter.addEventListener('input', () => { const pos = filter.selectionStart; renderScan(st); $('scanFilter').focus(); $('scanFilter').setSelectionRange(pos, pos); });
+  $('scanOut').replaceChildren(
+    el('p', { style: 'margin:0 0 6px' }, `${allFields.length} fields from ${rep.endpoints?.length ?? 1} endpoints × ${pats.length} inputs, scanned ${rep.finishedAt.slice(0, 16).replace('T', ' ')} · `,
+      ...Object.entries(rep.blockedFields).map(([n, c]) => el('span', { style: 'margin-right:10px' }, el('b', {}, `${short[n]} = ${n}`), `: ${c} fields can be blocked`)),
+      `· ${allFields.length - hitFields.size} fields never blocked (not shown)`,
+      rep.backendFound === false ? el('div', { class: 'warnline' }, 'Backend source not found: only fields from saved requests were scanned.') : null),
+    rep.pathBlocks?.length ? el('div', { class: 'warnline', style: 'margin:0 0 6px' }, 'Blocked whatever the content (path or custom rule): ',
+      rep.pathBlocks.map(b => `${endpointName(b.path)} (${short[b.policy]}: ${b.rules.join(', ')})`).join('; ')) : '',
+    filter,
+    el('div', { class: 'scan-wrap' }, el('table', { class: 'scan-grid' },
+      el('thead', {}, el('tr', {}, el('th', {}, `Field (${fields.length})`), el('th', {}, el('div', { class: 'rot' }, 'Endpoints')), pats.map(p => el('th', { title: p.value }, el('div', { class: 'rot' }, p.label))))),
+      el('tbody', {}, fields.map(f => el('tr', {}, el('th', {}, shortField(f.selector)),
+        el('td', { class: 'mono', title: f.endpoints.map(endpointName).join('\n') }, String(f.endpoints.length || '')),
+        pats.map(p => {
+          const hits = cell.get(`${f.selector}|${p.label}`) ?? [];
+          if (!hits.length) return el('td', {}, '');
+          const pols = [...new Set(hits.map(h => short[h.policy]))].sort().join('');
+          const tip = hits.map(h => `${h.policy}: ${h.rule} ${h.ruleMessage}`).join('\n') + `\nInput: ${p.value}`;
+          return el('td', { class: 'hit', title: tip }, pols);
+        })))))));
+}
+async function pollScan() {
+  clearTimeout(scanTimer);
+  const st = await api('/api/fieldscan');
+  renderScan(st);
+  if (st.status === 'running' && $('scanDlg').open) scanTimer = setTimeout(pollScan, 1500);
+}
+$('scanBtn').addEventListener('click', () => { $('scanDlg').showModal(); pollScan().catch(e => { $('scanErr').textContent = e.message; }); });
+$('scanRun').addEventListener('click', async () => {
+  $('scanErr').textContent = '';
+  try { await api('/api/fieldscan', { method: 'POST', body: '{}' }); pollScan(); } catch (e) { $('scanErr').textContent = e.message; }
+});
+$('scanClose').addEventListener('click', () => { clearTimeout(scanTimer); $('scanDlg').close(); });
+
+// ---------- Prod case replay ----------
+let repTimer = null;
+const repDay = d => d.toISOString().slice(0, 10);
+function renderReplay(st) {
+  const running = st.status === 'running';
+  $('repStart').hidden = running;
+  $('repStop').hidden = !running;
+  $('repResume').hidden = !(st.status === 'error' || st.status === 'stopped') || !st.cursor;
+  $('repHistory').hidden = !st.blocked;
+  $('repErr').textContent = st.error ?? '';
+  if (st.status === 'idle') return $('repOut').replaceChildren();
+  const pct = st.total ? Math.min(100, Math.round((st.fetched / st.total) * 100)) : null;
+  $('repOut').replaceChildren(
+    el('p', { style: 'margin:0 0 6px' },
+      el('b', {}, { running: 'Running', done: 'Done', stopped: 'Stopped', error: 'Stopped on an error' }[st.status] ?? st.status),
+      ` · cases last updated ${st.from.slice(0, 10)} to ${st.to.slice(0, 10)} (excl.) · `,
+      `${st.tested} tested${st.total ? ` of ~${st.total}` : ''}${pct !== null ? ` (${pct}%)` : ''} · `,
+      el('b', { class: st.blocked ? 'err' : '' }, `${st.blocked} would be blocked`), ` · ${st.passed} pass`, st.errors ? ` · ${st.errors} not tested` : ''),
+    Object.keys(st.byPolicy).length ? el('p', { class: 'muted', style: 'margin:0 0 8px' }, Object.entries(st.byPolicy).map(([n, c]) => `${n}: ${c.block} block / ${c.pass} pass`).join(' · ')) : '',
+    st.blockedCases.length ? el('div', { class: 'table-wrap', style: 'max-height:300px; overflow:auto' }, el('table', {},
+      el('thead', {}, el('tr', {}, ['Case', 'Last updated', 'Blocked by', ''].map(h => el('th', {}, h)))),
+      el('tbody', {}, st.blockedCases.slice().reverse().map(b => el('tr', {},
+        el('td', { class: 'mono' }, b.case),
+        el('td', { class: 'mono num' }, (b.lastUpdate ?? '').slice(0, 16).replace('T', ' ')),
+        el('td', { class: 'mono', style: 'font-size:12px' }, (b.blockedBy ?? []).map(x => el('div', {}, `${x.policy}: ${(x.rules ?? []).join(', ')}`))),
+        el('td', {}, el('button', { type: 'button', class: 'btn-sm', onclick: () => { $('repDlg').close(); loadItem(b.requestId); } }, 'Open'))))))) : '');
+}
+async function pollReplay() {
+  clearTimeout(repTimer);
+  const st = await api('/api/replay');
+  renderReplay(st);
+  if (st.status === 'running' && $('repDlg').open) repTimer = setTimeout(pollReplay, 2000);
+  else if (st.status !== 'idle') loadHistory();
+}
+$('replayBtn').addEventListener('click', () => {
+  if (!$('repTo').value) {
+    const to = new Date(); const from = new Date(to.getTime() - 30 * 86400000);
+    $('repTo').value = repDay(to); $('repFrom').value = repDay(from);
+  }
+  $('repDlg').showModal();
+  pollReplay().catch(e => { $('repErr').textContent = e.message; });
+});
+$('repTo').addEventListener('change', () => {
+  const to = new Date($('repTo').value);
+  if (!isNaN(to)) $('repFrom').value = repDay(new Date(to.getTime() - 30 * 86400000));
+});
+$('repStart').addEventListener('click', async () => {
+  $('repErr').textContent = '';
+  try {
+    const st = await api('/api/replay/start', { method: 'POST', body: JSON.stringify({ login: $('repLogin').value, from: $('repFrom').value + 'T00:00:00Z', to: $('repTo').value + 'T00:00:00Z' }) });
+    $('repLogin').value = '';
+    renderReplay(st);
+    pollReplay();
+  } catch (e) { $('repErr').textContent = e.message; }
+});
+$('repResume').addEventListener('click', async () => {
+  $('repErr').textContent = '';
+  try {
+    const st = await api('/api/replay/resume', { method: 'POST', body: JSON.stringify({ login: $('repLogin').value || undefined }) });
+    $('repLogin').value = '';
+    renderReplay(st);
+    pollReplay();
+  } catch (e) { $('repErr').textContent = e.message; }
+});
+$('repStop').addEventListener('click', async () => { await api('/api/replay/stop', { method: 'POST' }); pollReplay(); });
+$('repHistory').addEventListener('click', async () => {
+  const st = await api('/api/replay');
+  $('repDlg').close();
+  for (const id of ['fFamily', 'fVerdict', 'fEndpoint', 'fPolicy', 'fFrom', 'fTo']) $(id).value = '';
+  $('fQ').value = st.label ?? 'Replay';
+  $('fVerdict').value = 'block';
+  reloadFromStart();
+});
+$('repClose').addEventListener('click', () => { clearTimeout(repTimer); $('repDlg').close(); });
+
+// ---------- Export blocked fields for DevSecOps ----------
+let expText = '';
+$('exportBtn').addEventListener('click', () => { $('expDlg').showModal(); renderExport(); });
+async function renderExport() {
+  const qs = filterQs();
+  $('expCsv').href = '/api/history/blocked.csv?' + qs;
+  $('expOut').replaceChildren(el('p', { class: 'muted', style: 'margin:0' }, 'Collecting…'));
+  $('expAssume').replaceChildren();
+  try {
+    const d = await api('/api/history/blocked?' + qs);
+    renderAssumeBar(d.rows, qs);
+    if (!d.rows.length) {
+      expText = '';
+      return $('expOut').replaceChildren(el('p', { class: 'muted', style: 'margin:0' }, 'No blocked requests in the current filter.'));
+    }
+    expText = [`WAF blocks found by the local WAF tester (${d.blockedRequests} blocked requests, ${d.generatedAt.slice(0, 10)}).`, '',
+      ...d.rows.map(r => `- ${r.status === 'blocked' ? '' : '(excluded temporarily in the tester) '}[${r.env}] ${r.azurePolicy} (${r.site}) — rule ${r.rule}${r.kind === 'managed' ? ` (${r.ruleMessage})` : ''} on ${r.matchVariable ? r.field : r.field + ' (not a field)'}: ${r.requests} request${r.requests === 1 ? '' : 's'}; ${r.endpoints.join(', ')}. Ask: ${r.ask}`)].join('\n');
+    $('expOut').replaceChildren(
+      el('p', { style: 'margin:0 0 8px' }, el('b', {}, `${d.blockedRequests} blocked request${d.blockedRequests === 1 ? '' : 's'}`), ` · ${d.rows.length} policy/rule/field combination${d.rows.length === 1 ? '' : 's'}`),
+      el('div', { class: 'table-wrap' }, el('table', {},
+        el('thead', {}, el('tr', {}, ['Policy', 'Rule', 'Field', 'Requests', 'Endpoints', 'Suggested exclusion'].map(h => el('th', {}, h)))),
+        el('tbody', {}, d.rows.map(r => el('tr', {},
+          el('td', {}, el('b', {}, r.policy), el('div', { class: 'muted', style: 'font-size:12px' }, `${r.azurePolicy} · ${r.site}`),
+            r.status === 'blocked' ? null : el('span', { class: 'pchip approx', title: 'Excluded only in the tester so a replay finds new rule/field pairs; still needs the real exclusion in Azure' }, 'excluded in tester')),
+          el('td', {}, el('span', { class: 'chip mono' }, r.rule), el('div', { class: 'muted', style: 'font-size:12px' }, r.ruleMessage)),
+          el('td', { class: 'mono' }, r.field, r.matchVariable ? el('div', { class: 'muted', style: 'font-size:12px' }, r.matchVariable) : null),
+          el('td', { class: 'mono num' }, String(r.requests)),
+          el('td', { class: 'mono', style: 'font-size:12px' }, r.endpoints.map(e => el('div', {}, e))),
+          el('td', { style: 'font-size:12px' }, r.ask)))))));
+  } catch (e) { $('expOut').replaceChildren(el('p', { class: 'err', style: 'margin:0' }, e.message)); }
+}
+// "Exclude these temporarily": hides already-found rule/field pairs in the tester only, so the rest of a replay surfaces new ones.
+function renderAssumeBar(rows, qs) {
+  const byPolicy = new Map();
+  for (const r of rows) if (r.status === 'blocked' && r.kind === 'managed' && /^\d{6}$/.test(r.rule)) byPolicy.set(r.policy, (byPolicy.get(r.policy) ?? 0) + 1);
+  const pols = policies.filter(p => p.selected && byPolicy.has(p.name));
+  if (!pols.length) return;
+  $('expAssume').replaceChildren(
+    'Exclude these rule/field pairs temporarily in the tester (not in Azure), so the rest of a replay only shows new ones: ',
+    ...pols.map(p => el('button', { type: 'button', class: 'btn-sm', style: 'margin:2px 6px 2px 0', onclick: async ev => {
+      if (!confirm(`Exclude ${byPolicy.get(p.name)} rule/field pairs on ${p.name}, in the tester only? Rules whose field isn't known (e.g. 932200) are excluded as a whole. They stay in this list, marked "excluded in tester", so they remain part of the ask to DevSecOps. Undo under Policies.`)) return;
+      ev.target.disabled = true; ev.target.textContent = `Restarting ${p.name}…`;
+      try {
+        const r = await api('/api/assumed', { method: 'POST', body: JSON.stringify({ policyId: p.id, filter: qs.toString() }) });
+        await loadStatus();
+        await renderExport();
+        $('expAssume').prepend(el('div', { style: 'margin-bottom:6px; color:var(--ink)' }, `${p.name}: ${r.added} added, ${r.total} temporary exclusions in total.`));
+      } catch (e) { ev.target.textContent = e.message; }
+    } }, `on ${p.name} (${byPolicy.get(p.name)})`)));
+}
+$('expClose').addEventListener('click', () => $('expDlg').close());
+$('expCopy').addEventListener('click', () => {
+  if (!expText) return;
+  navigator.clipboard.writeText(expText).then(() => { $('expCopy').textContent = 'Copied'; setTimeout(() => { $('expCopy').textContent = 'Copy as text'; }, 1500); });
 });
 
 $('purgeBtn').addEventListener('click', async () => {

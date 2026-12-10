@@ -8,6 +8,9 @@ import { generate, normalizeExport, sha256, buildCrsIndex, diffPolicies, PROFILE
 import { evaluateCustomRules } from './lib/custom-rules.js';
 import { inspect, validateConfig, restart, stop, health, engineDir, removeLegacyEngine } from './lib/engine.js';
 import { findEnvelope, decryptEnvelope, alertKeyAvailable } from './lib/alert.js';
+import { Replay, parseLogin } from './lib/replay.js';
+import { textFields, scan as fieldScan, summarize as fieldSummary, PATTERNS } from './lib/fieldscan.js';
+import { extractEndpoints } from './lib/endpoints.js';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const DATA = join(ROOT, 'data');
@@ -29,6 +32,9 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, request_id INTEGER REFERENCES requests(id) ON DELETE CASCADE,
     policy_id INTEGER, created_at TEXT, verdict TEXT, score INTEGER, threshold INTEGER, families TEXT, confidence TEXT, result_json TEXT);
   CREATE INDEX IF NOT EXISTS runs_req ON runs(request_id, policy_id);
+  -- Temporary local exclusions (not in Azure): rule/field pairs already found, hidden so a replay surfaces new ones. variable '' = whole rule.
+  CREATE TABLE IF NOT EXISTS assumed_exclusions (id INTEGER PRIMARY KEY, policy_id INTEGER, rule TEXT, variable TEXT, selector TEXT,
+    rule_group TEXT, rule_message TEXT, requests INTEGER, endpoints_json TEXT, created_at TEXT, UNIQUE(policy_id, rule, variable, selector));
   PRAGMA foreign_keys = ON;
 `);
 // Multi-policy columns (added 2026-12-09): a display name, "test against" selection, rule-set profile and engine port.
@@ -45,6 +51,7 @@ const dayOf = p => isoDay(p.read_from_azure) ?? p.imported_at.slice(0, 10);
 const nameOf = p => p.name || `${p.env} ${dayOf(p)}`;
 const label = p => `${nameOf(p)} · ${p.env} · ${dayOf(p)} · ${p.etag.slice(0, 8)}`;
 const brief = p => ({ id: p.id, name: nameOf(p), label: label(p), env: p.env, profile: p.profile, exact: p.profile ? PROFILES[p.profile].exact : true });
+const assumedFor = policyId => db.prepare('SELECT * FROM assumed_exclusions WHERE policy_id = ? ORDER BY rule, selector').all(policyId);
 const engineOf = p => ({ id: p.id, port: p.port, crsVersion: PROFILES[p.profile ?? 'crs32'].crsVersion });
 
 function freePort() {
@@ -58,7 +65,7 @@ function freePort() {
 /** Generates the policy's engine config and makes sure its engine runs it. Restarts only when the config changed. */
 async function prepare(policy, { force = false } = {}) {
     const json = JSON.parse(readFileSync(policy.file, 'utf8'));
-    const out = generate(json, String(policy.id));
+    const out = generate(json, String(policy.id), assumedFor(policy.id));
     if (!policy.port) {
         db.prepare('UPDATE policies SET port = ? WHERE id = ?').run(freePort(), policy.id);
         policy = getPolicy(policy.id);
@@ -215,6 +222,84 @@ async function runTest(req, policy) {
 /** Tests one request against several policies at once (each engine is separate, so they run in parallel). */
 const runAll = (req, policies) => Promise.all(policies.map(p => runTest(req, p)));
 
+// Field scan: synthetic risky inputs in every user-typed field of an endpoint's saved requests (paths only).
+const FIELD_SCAN_FILE = join(DATA, 'fieldscan.json');
+let fieldScanJob = { status: 'idle' };
+function fieldScanState() {
+    const report = existsSync(FIELD_SCAN_FILE) ? JSON.parse(readFileSync(FIELD_SCAN_FILE, 'utf8')) : null;
+    return { ...fieldScanJob, report, patterns: PATTERNS };
+}
+const BACKEND_ROOT = process.env.IPEX_BACKEND ?? join(ROOT, '..', 'l3-net-ipex-business');
+const SCAN_PATH = '/api/business-pcx/PCXWebService/PCXCommand/ProcessCaseInfo';
+
+/**
+ * Fields of every POST endpoint: from the backend source (request classes) and from saved requests (which also cover
+ * types the source can't expand, like InsuranceCase). Merged by field name, since Azure exclusions match names on any path.
+ */
+function scanTargets() {
+    const endpoints = existsSync(BACKEND_ROOT) ? extractEndpoints(BACKEND_ROOT) : [];
+    const saved = new Map();
+    for (const r of db.prepare('SELECT endpoint, body FROM requests WHERE method = ?').all('POST')) (saved.get(r.endpoint) ?? saved.set(r.endpoint, []).get(r.endpoint)).push(r.body);
+    // Only real app endpoints: saved test requests to made-up paths (e.g. the acceptance tests' /api/x) are left out.
+    const paths = new Set([...endpoints.map(e => e.path), ...[...saved.keys()].filter(p => p.startsWith('/api/business-pcx/'))]);
+    const fields = new Map(); // path -> { path, selector, endpoints:Set }
+    const perEndpoint = [];
+    for (const path of paths) {
+        const ep = endpoints.find(e => e.path === path);
+        const samples = [...(ep?.body ? [ep.body] : []), ...(saved.get(path) ?? [])];
+        const fs = textFields(samples);
+        for (const f of fs) (fields.get(f.path) ?? fields.set(f.path, { ...f, endpoints: new Set() }).get(f.path)).endpoints.add(path);
+        perEndpoint.push({ path, type: ep?.type ?? null, fields: fs.length, fromSource: !!ep, saved: saved.get(path)?.length ?? 0, unknownTypes: ep?.unknownTypes ?? [], sample: ep?.body ?? null });
+    }
+    return { fields: [...fields.values()], endpoints: perEndpoint.sort((a, b) => a.path.localeCompare(b.path)), backendFound: endpoints.length > 0 };
+}
+
+function startFieldScan() {
+    if (fieldScanJob.status === 'running') throw new Error('A field scan is already running.');
+    const policies = needPolicies();
+    const { fields, endpoints, backendFound } = scanTargets();
+    if (!fields.length) throw new Error(`No fields to scan: the backend source (${BACKEND_ROOT}) wasn't found and no requests are saved.`);
+    fieldScanJob = { status: 'running', fields: fields.length, endpoints: endpoints.length, done: 0, total: PATTERNS.length, startedAt: now() };
+    (async () => {
+        // A harmless body per endpoint first: shows paths a custom rule blocks whatever the content.
+        const pathBlocks = [];
+        for (const e of endpoints) {
+            const results = await runAll({ method: 'POST', path: e.path, headers: { 'content-type': 'application/json' }, body: JSON.stringify(e.sample ?? {}), label: '', notes: [] }, policies);
+            for (const r of results.filter(r => r.verdict === 'block')) {
+                pathBlocks.push({ path: e.path, policy: r.policy.name, rules: [...r.managed.filter(m => m.score > 0).map(m => m.id), ...(r.customDecision?.action === 'Block' ? [r.customDecision.rule] : [])] });
+            }
+        }
+        const cells = await fieldScan({ fields, path: SCAN_PATH, run: req => runAll(req, policies), onProgress: d => { fieldScanJob.done = d; } });
+        const endpointsOf = new Map();
+        for (const f of fields) {
+            const set = endpointsOf.get(f.selector) ?? endpointsOf.set(f.selector, new Set()).get(f.selector);
+            f.endpoints.forEach(e => set.add(e));
+        }
+        const rows = fieldSummary(cells).map(r => ({ ...r, endpoints: [...(endpointsOf.get(r.field) ?? [])].sort() }));
+        const report = {
+            finishedAt: now(), backendFound,
+            fields: [...endpointsOf.entries()].map(([selector, eps]) => ({ selector, endpoints: [...eps].sort() })).sort((a, b) => a.selector.localeCompare(b.selector)),
+            endpoints: endpoints.map(({ sample, ...e }) => e),
+            policies: policies.map(p => ({ id: p.id, name: nameOf(p), env: p.env })), patterns: PATTERNS.map(p => p.id),
+            rows, pathBlocks,
+            blockedFields: Object.fromEntries(policies.map(p => [nameOf(p), new Set(cells.filter(c => c.policy.id === p.id).map(c => c.field)).size]))
+        };
+        writeFileSync(FIELD_SCAN_FILE, JSON.stringify(report));
+        fieldScanJob = { status: 'done', finishedAt: report.finishedAt };
+    })().catch(e => { fieldScanJob = { status: 'error', error: e.message }; console.error('field scan:', e); });
+    return fieldScanJob;
+}
+
+// Prod case replay: blocked cases are kept in history; passing ones are only counted.
+const replay = new Replay({
+    test: async req => {
+        const results = await runAll(req, needPolicies());
+        return { results, summary: summarize(results) };
+    },
+    keep: (req, results) => saveRuns(req, results),
+    log: m => console.error(m)
+});
+
 function summarize(results) {
     const blockedBy = results.filter(r => r.verdict === 'block').map(r => r.policy);
     const verdict = blockedBy.length ? 'block' : results.length && results.every(r => r.verdict === 'allowed') ? 'allowed' : 'pass';
@@ -252,8 +337,11 @@ function saveRuns(req, results) {
 /** Latest run per (request, policy). */
 const LATEST_RUNS = `SELECT r.* FROM runs r WHERE r.id IN (SELECT MAX(id) FROM runs GROUP BY request_id, policy_id)`;
 
-/** Each saved request with its latest verdict under every policy it was tested against (selected policies first). */
-function history(qs) {
+/**
+ * Saved requests that pass the history filters, newest first, each with its latest run under every policy it was tested against
+ * (selected policies first). `scope` holds the runs the filters looked at: the chosen policy's, else the selected policies', else all.
+ */
+function filtered(qs) {
     const policies = new Map(db.prepare('SELECT * FROM policies').all().map(p => [p.id, p]));
     const selected = new Set(selectedPolicies().map(p => p.id));
     const byReq = new Map();
@@ -262,11 +350,10 @@ function history(qs) {
         (byReq.get(r.request_id) ?? byReq.set(r.request_id, []).get(r.request_id)).push(r);
     }
     const fPolicy = qs.get('policy') ? Number(qs.get('policy')) : null;
-    const rows = [];
+    const out = [];
     for (const q of db.prepare('SELECT * FROM requests').all()) {
         const runs = (byReq.get(q.id) ?? []).sort((a, b) => (selected.has(b.policy_id) - selected.has(a.policy_id)) || a.policy_id - b.policy_id);
         if (!runs.length) continue;
-        // Filters look at the chosen policy's run, else at the runs of selected policies (else all).
         const scope = fPolicy ? runs.filter(r => r.policy_id === fPolicy) : runs.some(r => selected.has(r.policy_id)) ? runs.filter(r => selected.has(r.policy_id)) : runs;
         if (!scope.length) continue;
         if (qs.get('verdict') && !scope.some(r => r.verdict === qs.get('verdict'))) continue;
@@ -279,22 +366,119 @@ function history(qs) {
             const needle = qs.get('q').toLowerCase();
             if (![q.path, q.body, q.label].some(x => (x ?? '').toLowerCase().includes(needle))) continue;
         }
-        rows.push({
-            requestId: q.id, created_at: last, method: q.method, path: q.path, endpoint: q.endpoint, label: q.label,
-            bodyPreview: (q.body ?? '').slice(0, 120),
-            runs: runs.map(r => {
-                const res = JSON.parse(r.result_json);
-                const p = policies.get(r.policy_id);
-                return {
-                    policyId: r.policy_id, policyName: nameOf(p), selected: selected.has(r.policy_id), verdict: r.verdict, score: r.score,
-                    rules: [...res.managed.map(m => m.id), ...res.custom.filter(c => c.status === 'matched' && c.action !== 'Log').map(c => c.name)]
-                };
-            })
-        });
+        out.push({ q, runs, scope, last });
     }
-    rows.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+    out.sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : b.q.id - a.q.id));
+    return { items: out, policies, selected };
+}
+
+/** One page of history. */
+function history(qs) {
+    const { items, policies, selected } = filtered(qs);
+    const limit = Math.min(Math.max(Number(qs.get('limit') ?? 50), 1), 500);
+    const offset = Math.max(Number(qs.get('offset') ?? 0), 0);
+    const rows = items.slice(offset, offset + limit).map(({ q, runs, last }) => ({
+        requestId: q.id, created_at: last, method: q.method, path: q.path, endpoint: q.endpoint, label: q.label,
+        bodyPreview: (q.body ?? '').slice(0, 120),
+        runs: runs.map(r => {
+            const res = JSON.parse(r.result_json);
+            return {
+                policyId: r.policy_id, policyName: nameOf(policies.get(r.policy_id)), selected: selected.has(r.policy_id), verdict: r.verdict, score: r.score,
+                rules: [...res.managed.map(m => m.id), ...res.custom.filter(c => c.status === 'matched' && c.action !== 'Log').map(c => c.name)]
+            };
+        })
+    }));
     const endpoints = db.prepare('SELECT DISTINCT endpoint FROM requests ORDER BY endpoint').all().map(r => r.endpoint);
-    return { rows: rows.slice(0, Number(qs.get('limit') ?? 200)), endpoints };
+    return { rows, total: items.length, offset, limit, endpoints };
+}
+
+// Azure exclusion match variable for a ModSecurity target; null when the rule matched something an exclusion can't name (URI, body as a whole).
+const EXCLUSION_VARIABLE = { ARGS: 'RequestArgNames', ARGS_NAMES: 'RequestArgKeys', REQUEST_HEADERS: 'RequestHeaderNames', REQUEST_HEADERS_NAMES: 'RequestHeaderKeys', REQUEST_COOKIES: 'RequestCookieNames', REQUEST_COOKIES_NAMES: 'RequestCookieKeys' };
+
+/**
+ * Blocked requests in the current filter, grouped by policy -> rule -> field: what DevSecOps needs to decide on exclusions.
+ * Holds no payload values, matched text or labels, so it can be shared.
+ */
+function blockedGroups(qs) {
+    const { items, policies } = filtered(qs);
+    const groups = new Map();
+    let blockedRequests = 0;
+    for (const { q, scope } of items) {
+        let counted = false;
+        for (const run of scope.filter(r => r.verdict === 'block')) {
+            if (!counted) { blockedRequests++; counted = true; }
+            const res = JSON.parse(run.result_json);
+            const p = policies.get(run.policy_id);
+            const hits = [
+                ...res.managed.filter(m => m.score > 0 || m.general).map(m => {
+                    const [target, ...rest] = (m.variable || '').split(':');
+                    const name = rest.join(':');
+                    return {
+                        rule: m.id, kind: 'managed', what: m.msg, group: m.group,
+                        variable: name ? EXCLUSION_VARIABLE[target] ?? null : null,
+                        field: target === 'ARGS' ? m.selector ?? name : target === 'MATCHED_VAR' ? '(field not known)' : name || target || '(request)'
+                    };
+                }),
+                ...(res.customDecision?.action === 'Block' ? [{ rule: res.customDecision.rule, kind: 'custom', what: 'Custom rule', group: 'custom', variable: null, field: '(whole request)' }] : [])
+            ];
+            for (const h of hits) {
+                const key = [run.policy_id, h.rule, h.field].join('|');
+                const g = groups.get(key) ?? groups.set(key, {
+                    policy: nameOf(p), azurePolicy: p.policy_name, env: p.env, site: JSON.parse(p.runtime_json ?? '{}').site ?? '',
+                    rule: h.rule, kind: h.kind, ruleGroup: h.group, ruleMessage: h.what, matchVariable: h.variable, field: h.field,
+                    requests: new Set(), endpoints: new Set(), firstTested: run.created_at, lastTested: run.created_at
+                }).get(key);
+                g.requests.add(q.id);
+                g.endpoints.add(`${q.method} ${q.endpoint}`);
+                if (run.created_at < g.firstTested) g.firstTested = run.created_at;
+                if (run.created_at > g.lastTested) g.lastTested = run.created_at;
+            }
+        }
+    }
+    // Temporary local exclusions: they belong in the ask even once a re-run makes their requests pass.
+    const scopeIds = qs.get('policy') ? [Number(qs.get('policy'))] : selectedPolicies().map(p => p.id);
+    const assumedKeys = new Set();
+    for (const pid of scopeIds) {
+        const p = policies.get(pid);
+        if (!p) continue;
+        for (const a of assumedFor(pid)) {
+            const field = a.variable ? a.selector : '(field not known)';
+            const key = [pid, a.rule, field].join('|');
+            assumedKeys.add(key);
+            const g = groups.get(key) ?? groups.set(key, {
+                policy: nameOf(p), azurePolicy: p.policy_name, env: p.env, site: JSON.parse(p.runtime_json ?? '{}').site ?? '',
+                rule: a.rule, kind: 'managed', ruleGroup: a.rule_group, ruleMessage: a.rule_message, matchVariable: a.variable || null, field,
+                requests: new Set(), endpoints: new Set(), firstTested: a.created_at, lastTested: a.created_at
+            }).get(key);
+            g.assumedRequests = a.requests;
+            for (const e of JSON.parse(a.endpoints_json ?? '[]')) g.endpoints.add(e);
+        }
+    }
+    const rows = [...groups.values()]
+        .map(g => ({
+            ...g, requests: Math.max(g.requests.size, g.assumedRequests ?? 0), endpoints: [...g.endpoints].sort(),
+            status: g.assumedRequests != null ? 'excluded temporarily in the tester' : 'blocked',
+            ask: g.kind === 'custom'
+                ? `Custom rule ${g.rule} blocks these requests; review the rule.`
+                : g.matchVariable
+                    ? `Exclude rule ${g.rule} for ${g.matchVariable} Equals "${g.field}"`
+                    : g.field === '(field not known)'
+                        ? `Rule ${g.rule} (chained) matched a field the engine doesn't name; find the field with DevSecOps from the WAF log, or disable the rule.`
+                        : `Rule ${g.rule} matched ${g.field}, which a field exclusion can't target; needs a rule override or a code change.`
+        }))
+        .sort((a, b) => a.env.localeCompare(b.env) || a.policy.localeCompare(b.policy) || b.requests - a.requests || a.rule.localeCompare(b.rule));
+    return { rows, blockedRequests, generatedAt: now() };
+}
+
+const csvCell = v => {
+    const s = Array.isArray(v) ? v.join('; ') : String(v ?? '');
+    return /[",\n;]/.test(s) || /^[=+\-@]/.test(s) ? `"${(/^[=+\-@]/.test(s) ? "'" : '') + s.replace(/"/g, '""')}"` : s;
+};
+function blockedCsv(qs) {
+    const { rows } = blockedGroups(qs);
+    const cols = [['status', 'Status'], ['env', 'Env'], ['azurePolicy', 'Azure policy'], ['site', 'Host'], ['rule', 'Rule'], ['ruleGroup', 'Rule group'], ['ruleMessage', 'Rule message'],
+        ['matchVariable', 'Match variable'], ['field', 'Field'], ['requests', 'Requests'], ['endpoints', 'Endpoints'], ['firstTested', 'First tested'], ['lastTested', 'Last tested'], ['ask', 'Suggested exclusion']];
+    return [cols.map(c => c[1]).join(','), ...rows.map(r => cols.map(([k]) => csvCell(r[k])).join(','))].join('\r\n') + '\r\n';
 }
 
 /** A saved request and its latest results: under the selected policies, or every policy it was tested against. */
@@ -442,7 +626,8 @@ const routes = {
         const rt = JSON.parse(p.runtime_json ?? '{}');
         return {
             ...brief(p), selected: !!p.selected, policyName: p.policy_name, site: rt.site ?? rep.site, port: p.port,
-            profileName: rep.profileName ?? PROFILES.crs32.name, exclusions: rep.exclusions?.length ?? null, disabled: rep.disabledCount ?? null, notes: rep.notes ?? []
+            profileName: rep.profileName ?? PROFILES.crs32.name, exclusions: rep.exclusions?.length ?? null, disabled: rep.disabledCount ?? null, notes: rep.notes ?? [],
+            assumed: db.prepare('SELECT COUNT(*) n FROM assumed_exclusions WHERE policy_id = ?').get(p.id).n
         };
     }),
     'POST /api/policies/import': async (q, res, body) => importPolicy(body, q.get('name')),
@@ -469,7 +654,62 @@ const routes = {
         if (!envelope) throw new Error('No encrypted payload found.');
         return decryptEnvelope(envelope);
     },
+    // Temporary local exclusions for a policy, from the blocked rule/field pairs in the current history filter.
+    'GET /api/assumed': q => assumedFor(Number(q.get('policy'))),
+    'POST /api/assumed': async (q, res, body) => {
+        const { policyId, filter = '' } = JSON.parse(body);
+        const p = getPolicy(policyId);
+        if (!p) throw new Error('No such policy');
+        const fq = new URLSearchParams(filter);
+        fq.set('policy', String(policyId));
+        fq.set('verdict', 'block');
+        const ins = db.prepare(`INSERT INTO assumed_exclusions (policy_id, rule, variable, selector, rule_group, rule_message, requests, endpoints_json, created_at)
+            VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(policy_id, rule, variable, selector) DO UPDATE SET requests = MAX(requests, excluded.requests), endpoints_json = excluded.endpoints_json`);
+        let added = 0;
+        for (const g of blockedGroups(fq).rows) {
+            if (g.kind !== 'managed' || g.status !== 'blocked' || !/^\d{6}$/.test(g.rule)) continue;
+            const wholeRule = !g.matchVariable;
+            if (wholeRule && !['(request)', '(field not known)'].includes(g.field)) continue; // e.g. URL path matches: not a body field, leave them
+            ins.run(policyId, g.rule, wholeRule ? '' : g.matchVariable, wholeRule ? '' : g.field, g.ruleGroup, g.ruleMessage, g.requests, JSON.stringify(g.endpoints), now());
+            added++;
+        }
+        if (p.selected) await prepare(getPolicy(policyId));
+        return { added, total: assumedFor(policyId).length };
+    },
+    'DELETE /api/assumed': async q => {
+        const pid = Number(q.get('policy'));
+        if (q.get('id')) db.prepare('DELETE FROM assumed_exclusions WHERE id = ? AND policy_id = ?').run(Number(q.get('id')), pid);
+        else db.prepare('DELETE FROM assumed_exclusions WHERE policy_id = ?').run(pid);
+        const p = getPolicy(pid);
+        if (p?.selected) await prepare(p);
+        return { total: assumedFor(pid).length };
+    },
+    'POST /api/replay/start': (q, res, body) => {
+        const b = JSON.parse(body);
+        needPolicies();
+        return replay.start({ login: parseLogin(b.login), from: b.from, to: b.to, pageSize: Number(b.pageSize) || 20 });
+    },
+    'POST /api/replay/resume': (q, res, body) => {
+        const b = JSON.parse(body || '{}');
+        return replay.resume(b.login ? parseLogin(b.login) : null);
+    },
+    'POST /api/replay/stop': () => replay.stop(),
+    'GET /api/replay': () => replay.status(),
+    'POST /api/fieldscan': (q, res, body) => startFieldScan(JSON.parse(body || '{}')),
+    'GET /api/fieldscan': () => fieldScanState(),
+    'GET /api/fieldscan.csv': (q, res) => {
+        const rep = fieldScanState().report;
+        if (!rep) throw new Error('No field scan yet.');
+        const cols = [['env', 'Env'], ['azurePolicy', 'Azure policy'], ['policy', 'Policy'], ['rule', 'Rule'], ['ruleMessage', 'Rule message'], ['field', 'Field'], ['patterns', 'Inputs that block'], ['endpoints', 'Endpoints'], ['ask', 'Suggested exclusion']];
+        res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="waf-field-scan-${rep.finishedAt.slice(0, 10)}.csv"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+        res.end('\ufeff' + [cols.map(c => c[1]).join(','), ...rep.rows.map(r => cols.map(([k]) => csvCell(r[k])).join(','))].join('\r\n') + '\r\n');
+    },
     'GET /api/history': q => history(q),
+    'GET /api/history/blocked': q => blockedGroups(q),
+    'GET /api/history/blocked.csv': (q, res) => {
+        res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="waf-blocked-fields-${now().slice(0, 10)}.csv"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+        res.end('\ufeff' + blockedCsv(q));
+    },
     'GET /api/history/item': q => historyItem(Number(q.get('id'))),
     'DELETE /api/history': q => {
         const days = Number(q.get('olderThanDays') ?? NaN);

@@ -8,9 +8,12 @@ import { generate, normalizeExport, sha256, buildCrsIndex, diffPolicies, PROFILE
 import { evaluateCustomRules } from './lib/custom-rules.js';
 import { inspect, validateConfig, restart, stop, health, engineDir, removeLegacyEngine } from './lib/engine.js';
 import { findEnvelope, decryptEnvelope, alertKeyAvailable } from './lib/alert.js';
-import { Replay, parseLogin } from './lib/replay.js';
-import { textFields, scan as fieldScan, summarize as fieldSummary, PATTERNS } from './lib/fieldscan.js';
+import { textFields, bodyWith, scan as fieldScan, summarize as fieldSummary, PATTERNS } from './lib/fieldscan.js';
 import { extractEndpoints } from './lib/endpoints.js';
+import { testLiveStg, STG_HOSTS } from './lib/live-stg.js';
+import { requestReport, requestMarkdown } from './lib/request-report.js';
+import { buildLivePlan, liveHistoryMarkdown } from './lib/live-batch.js';
+import { randomUUID } from 'node:crypto';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const DATA = join(ROOT, 'data');
@@ -32,6 +35,8 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, request_id INTEGER REFERENCES requests(id) ON DELETE CASCADE,
     policy_id INTEGER, created_at TEXT, verdict TEXT, score INTEGER, threshold INTEGER, families TEXT, confidence TEXT, result_json TEXT);
   CREATE INDEX IF NOT EXISTS runs_req ON runs(request_id, policy_id);
+  CREATE TABLE IF NOT EXISTS live_history (id INTEGER PRIMARY KEY, batch_id TEXT, created_at TEXT, method TEXT, url TEXT,
+    body TEXT, label TEXT, fields_json TEXT, result_json TEXT);
   -- Temporary local exclusions (not in Azure): rule/field pairs already found, hidden so a replay surfaces new ones. variable '' = whole rule.
   CREATE TABLE IF NOT EXISTS assumed_exclusions (id INTEGER PRIMARY KEY, policy_id INTEGER, rule TEXT, variable TEXT, selector TEXT,
     rule_group TEXT, rule_message TEXT, requests INTEGER, endpoints_json TEXT, created_at TEXT, UNIQUE(policy_id, rule, variable, selector));
@@ -229,8 +234,87 @@ function fieldScanState() {
     const report = existsSync(FIELD_SCAN_FILE) ? JSON.parse(readFileSync(FIELD_SCAN_FILE, 'utf8')) : null;
     return { ...fieldScanJob, report, patterns: PATTERNS };
 }
-const BACKEND_ROOT = process.env.IPEX_BACKEND ?? join(ROOT, '..', 'l3-net-ipex-business');
-const SCAN_PATH = '/api/business-pcx/PCXWebService/PCXCommand/ProcessCaseInfo';
+const BACKEND_ROOT = process.env.RIQS_BACKEND ?? join(ROOT, '..', 'l3-netcore-riqs-business');
+const SCAN_PATH = '/api/business-praxismonitor/PraxisMonitorWebService/PraxisMonitorCommand/UpdatePraxisTaskStatus';
+
+let liveBatch = { status: 'idle' }, livePlan = null, liveIndex = 0, liveStop = false;
+const liveEndpoints = () => extractEndpoints(BACKEND_ROOT, { includeScalars: true });
+const LIVE_CHECKPOINT = join(DATA, 'live-batch-checkpoint.json');
+function saveLiveCheckpoint() {
+    if (liveBatch.id) writeFileSync(LIVE_CHECKPOINT, JSON.stringify(liveBatch), { mode: 0o600 });
+}
+if (existsSync(LIVE_CHECKPOINT)) {
+    try {
+        const saved = JSON.parse(readFileSync(LIVE_CHECKPOINT, 'utf8'));
+        if (saved.id && !['idle', 'done'].includes(saved.status)) {
+            const plan = buildLivePlan(liveEndpoints(), saved.mode);
+            if (plan.tasks.length === saved.total && (!saved.planHash || saved.planHash === sha256(JSON.stringify(plan.tasks)))) {
+                livePlan = plan; liveIndex = saved.done;
+                liveBatch = { ...saved, status: saved.status === 'needs-token' ? 'needs-token' : 'paused', message: 'Progress restored. Set a fresh global token and Resume; credentials were not saved.' };
+            }
+        }
+    } catch { liveBatch = { status: 'idle', message: 'Saved batch could not be restored. History is still available.' }; }
+}
+function liveRows(q, limit = 100) {
+    const clauses = [], args = [];
+    if (q.get('id')) { clauses.push('id = ?'); args.push(Number(q.get('id'))); }
+    if (q.get('batch')) { clauses.push('batch_id = ?'); args.push(q.get('batch')); }
+    if (q.get('search')) { clauses.push('(url LIKE ? OR label LIKE ? OR fields_json LIKE ?)'); const s = `%${q.get('search')}%`; args.push(s, s, s); }
+    const where = clauses.length ? ' WHERE ' + clauses.join(' AND ') : '';
+    const total = db.prepare('SELECT COUNT(*) n FROM live_history' + where).get(...args).n;
+    const offset = Math.max(0, Number(q.get('offset')) || 0);
+    const rows = db.prepare('SELECT * FROM live_history' + where + ' ORDER BY id DESC LIMIT ? OFFSET ?').all(...args, limit, offset)
+        .map(({ fields_json, result_json, ...row }) => ({ ...row, fields: JSON.parse(fields_json), result: JSON.parse(result_json) }));
+    return { total, rows, offset, limit };
+}
+async function liveAndSave(input, meta = {}) {
+    const result = await testLiveStg(input);
+    const row = db.prepare('INSERT INTO live_history(batch_id,created_at,method,url,body,label,fields_json,result_json) VALUES(?,?,?,?,?,?,?,?)')
+        .run(meta.batchId ?? null, result.startedAt, result.method, result.url, String(input.body ?? ''), meta.label ?? 'Manual live STG request', JSON.stringify(meta.fields ?? []), JSON.stringify(result));
+    return { ...result, historyId: Number(row.lastInsertRowid) };
+}
+async function workLiveBatch(token) {
+    liveStop = false;
+    liveBatch.status = 'running';
+    delete liveBatch.message;
+    delete liveBatch.finishedAt;
+    try {
+        while (liveIndex < livePlan.tasks.length && !liveStop) {
+            const task = livePlan.tasks[liveIndex];
+            liveBatch.current = task.path + ' · ' + task.label;
+            try {
+                const result = await liveAndSave({ host: liveBatch.host, token, method: 'POST', path: task.path, body: task.body }, { batchId: liveBatch.id, label: task.label, fields: task.fields });
+                if ((result.status === 401 && token) || result.status === 429) {
+                    liveBatch.status = result.status === 401 ? 'needs-token' : 'paused';
+                    liveBatch.message = result.status === 401 ? 'Token missing, expired or not accepted. Enter a fresh token and Resume.' : 'Rate limited (429). Wait before resuming.';
+                    return;
+                }
+                liveBatch.blocked += result.verdict === 'waf-block' ? 1 : 0;
+                liveBatch.loginRequired += result.verdict === 'login-required' ? 1 : 0;
+                liveBatch.other += !['waf-block', 'login-required'].includes(result.verdict) ? 1 : 0;
+                liveIndex++; liveBatch.done = liveIndex;
+                saveLiveCheckpoint();
+            } catch (error) {
+                liveBatch.status = 'paused'; liveBatch.message = `Request failed: ${error.message}. Resume to retry this request.`; return;
+            }
+            await new Promise(resolve => setTimeout(resolve, 300));
+        }
+        liveBatch.status = liveStop ? 'paused' : 'done';
+        liveBatch.finishedAt = now();
+    } finally { token = ''; saveLiveCheckpoint(); }
+}
+function startLiveBatch(input) {
+    if (liveBatch.status === 'running') throw new Error('A live batch is already running.');
+    if (!STG_HOSTS.includes(input.host)) throw new Error('Choose a listed staging host.');
+    if (input.reviewed !== true) throw new Error('Review the endpoint plan before starting live requests.');
+    livePlan = buildLivePlan(liveEndpoints(), input.mode ?? 'endpoint');
+    liveIndex = 0;
+    liveBatch = { id: randomUUID(), status: 'starting', host: input.host, mode: livePlan.mode, total: livePlan.tasks.length, done: 0,
+        endpoints: livePlan.included.length, skipped: livePlan.skipped, blocked: 0, loginRequired: 0, other: 0, startedAt: now(), planHash: sha256(JSON.stringify(livePlan.tasks)) };
+    const token = String(input.token ?? ''); input.token = '';
+    workLiveBatch(token).catch(error => { liveBatch.status = 'error'; liveBatch.message = error.message; });
+    return liveBatch;
+}
 
 /**
  * Fields of every POST endpoint: from the backend source (request classes) and from saved requests (which also cover
@@ -241,7 +325,7 @@ function scanTargets() {
     const saved = new Map();
     for (const r of db.prepare('SELECT endpoint, body FROM requests WHERE method = ?').all('POST')) (saved.get(r.endpoint) ?? saved.set(r.endpoint, []).get(r.endpoint)).push(r.body);
     // Only real app endpoints: saved test requests to made-up paths (e.g. the acceptance tests' /api/x) are left out.
-    const paths = new Set([...endpoints.map(e => e.path), ...[...saved.keys()].filter(p => p.startsWith('/api/business-pcx/'))]);
+    const paths = new Set([...endpoints.map(e => e.path), ...[...saved.keys()].filter(p => p.startsWith('/api/business-praxismonitor/'))]);
     const fields = new Map(); // path -> { path, selector, endpoints:Set }
     const perEndpoint = [];
     for (const path of paths) {
@@ -289,16 +373,6 @@ function startFieldScan() {
     })().catch(e => { fieldScanJob = { status: 'error', error: e.message }; console.error('field scan:', e); });
     return fieldScanJob;
 }
-
-// Prod case replay: blocked cases are kept in history; passing ones are only counted.
-const replay = new Replay({
-    test: async req => {
-        const results = await runAll(req, needPolicies());
-        return { results, summary: summarize(results) };
-    },
-    keep: (req, results) => saveRuns(req, results),
-    log: m => console.error(m)
-});
 
 function summarize(results) {
     const blockedBy = results.filter(r => r.verdict === 'block').map(r => r.policy);
@@ -684,19 +758,80 @@ const routes = {
         if (p?.selected) await prepare(p);
         return { total: assumedFor(pid).length };
     },
-    'POST /api/replay/start': (q, res, body) => {
-        const b = JSON.parse(body);
-        needPolicies();
-        return replay.start({ login: parseLogin(b.login), from: b.from, to: b.to, pageSize: Number(b.pageSize) || 20 });
-    },
-    'POST /api/replay/resume': (q, res, body) => {
-        const b = JSON.parse(body || '{}');
-        return replay.resume(b.login ? parseLogin(b.login) : null);
-    },
-    'POST /api/replay/stop': () => replay.stop(),
-    'GET /api/replay': () => replay.status(),
     'POST /api/fieldscan': (q, res, body) => startFieldScan(JSON.parse(body || '{}')),
     'GET /api/fieldscan': () => fieldScanState(),
+    'GET /api/live-stg/report-status': () => {
+        const file = join(DATA, 'reports', 'riqs-live-stg-waf-evidence.json');
+        if (!existsSync(file)) return { available: false };
+        const report = JSON.parse(readFileSync(file, 'utf8'));
+        return { available: true, host: report.host, ...report.summary };
+    },
+    'GET /api/live-stg/report': (q, res) => {
+        const formats = {
+            md: ['riqs-live-stg-waf-report.md', 'text/markdown; charset=utf-8'],
+            html: ['riqs-live-stg-waf-report.html', 'text/html; charset=utf-8'],
+            comment: ['riqs-live-stg-waf-comment.txt', 'text/plain; charset=utf-8'],
+            evidence: ['riqs-live-stg-waf-evidence.json', 'application/json; charset=utf-8']
+        };
+        const entry = formats[q.get('format') ?? 'html'];
+        if (!entry || !Array.isArray(entry)) throw new Error('Choose HTML report, comment draft or JSON evidence.');
+        const [name, type] = entry;
+        const file = join(DATA, 'reports', name);
+        if (!existsSync(file)) throw new Error('No saved live STG report is available yet.');
+        res.writeHead(200, { 'content-type': type, 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+        res.end(readFileSync(file));
+    },
+    'POST /api/live-stg/test': (q, res, body) => liveAndSave(JSON.parse(body)),
+    'GET /api/live-stg/plan': q => {
+        const plan = buildLivePlan(liveEndpoints(), q.get('mode') ?? 'endpoint');
+        return { mode: plan.mode, requests: plan.tasks.length, included: plan.included, skipped: plan.skipped };
+    },
+    'POST /api/live-stg/batch/start': (q, res, body) => startLiveBatch(JSON.parse(body)),
+    'GET /api/live-stg/batch': () => liveBatch,
+    'POST /api/live-stg/batch/stop': () => { liveStop = true; return { requested: true }; },
+    'POST /api/live-stg/batch/resume': (q, res, body) => {
+        if (!livePlan || !['paused', 'needs-token'].includes(liveBatch.status)) throw new Error('No paused batch to resume.');
+        const { token = '' } = JSON.parse(body);
+        workLiveBatch(String(token)).catch(error => { liveBatch.status = 'error'; liveBatch.message = error.message; });
+        return liveBatch;
+    },
+    'GET /api/live-stg/history': q => liveRows(q),
+    'GET /api/live-stg/history/report': (q, res) => {
+        const { rows } = liveRows(q, q.get('id') ? 1 : 20000);
+        if (!rows.length) throw new Error('No matching live STG History rows.');
+        const name = q.get('id') ? `riqs-live-request-${Number(q.get('id'))}.md` : 'riqs-live-stg-batch.md';
+        res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+        res.end(liveHistoryMarkdown(rows));
+    },
+    'GET /api/fieldscan/payload': q => {
+        const report = fieldScanState().report;
+        const selector = q.get('field');
+        const pattern = PATTERNS.find(p => p.id === q.get('pattern'));
+        if (!report || !pattern || !report.fields.some(f => (f.selector ?? f) === selector)) throw new Error('Choose a field and input from the completed scan.');
+        const endpoints = report.fields.find(f => f.selector === selector)?.endpoints ?? [];
+        const path = q.get('endpoint') || endpoints[0];
+        if (!endpoints.includes(path)) throw new Error('Choose an endpoint associated with this field.');
+        const endpoint = extractEndpoints(BACKEND_ROOT, { includeScalars: true }).find(e => e.path === path);
+        if (!endpoint?.body) throw new Error('Full request shape unavailable for this endpoint. Import a real cURL/HAR request to inspect its full payload.');
+        const field = textFields([endpoint.body]).find(f => f.selector === selector);
+        if (!field) throw new Error('Field no longer found in the backend or saved request shapes. Run the scan again.');
+        const merge = (base, patch) => {
+            if (Array.isArray(patch)) return patch.map((value, i) => merge(Array.isArray(base) ? base[i] : undefined, value));
+            if (patch && typeof patch === 'object') {
+                const out = base && typeof base === 'object' && !Array.isArray(base) ? { ...base } : {};
+                for (const [key, value] of Object.entries(patch)) Object.defineProperty(out, key, { value: merge(out[key], value), enumerable: true, writable: true, configurable: true });
+                return out;
+            }
+            return patch;
+        };
+        return {
+            kind: 'Full source-derived sample payload. Placeholder values are synthetic; unresolved or recursive types are null. This is not a captured customer request or the original batched scan body.',
+            field: selector, fieldPath: field.path, content: pattern.value,
+            method: 'POST', path, headers: { 'content-type': 'application/json' },
+            body: merge(endpoint.body, JSON.parse(bodyWith([field], pattern.value))),
+            requestType: endpoint.type, unknownTypes: endpoint.unknownTypes, endpoints
+        };
+    },
     'GET /api/fieldscan.csv': (q, res) => {
         const rep = fieldScanState().report;
         if (!rep) throw new Error('No field scan yet.');
@@ -711,6 +846,17 @@ const routes = {
         res.end('\ufeff' + blockedCsv(q));
     },
     'GET /api/history/item': q => historyItem(Number(q.get('id'))),
+    'GET /api/history/report': (q, res) => {
+        const id = Number(q.get('id'));
+        if (!Number.isSafeInteger(id) || id < 1) throw new Error('Choose a valid History row.');
+        const format = q.get('format') ?? 'md';
+        if (!['md', 'html', 'json'].includes(format)) throw new Error('Choose Markdown, HTML or JSON.');
+        const savedAt = db.prepare('SELECT created_at FROM requests WHERE id = ?').get(id)?.created_at;
+        const data = { requestId: id, savedAt, exportedAt: now(), source: 'local-baseline-history', ...historyItem(id) };
+        const filename = `riqs-request-${id}-report.${format}`;
+        res.writeHead(200, { 'content-type': { md: 'text/markdown; charset=utf-8', html: 'text/html; charset=utf-8', json: 'application/json; charset=utf-8' }[format], 'content-disposition': `attachment; filename="${filename}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+        res.end(format === 'md' ? requestMarkdown(data) : format === 'html' ? requestReport(data) : JSON.stringify(data, null, 2));
+    },
     'DELETE /api/history': q => {
         const days = Number(q.get('olderThanDays') ?? NaN);
         const id = Number(q.get('id') ?? NaN);
@@ -748,7 +894,7 @@ createServer(async (req, res) => {
         send(res, 400, { error: e.message });
     }
 }).listen(PORT, '127.0.0.1', async () => {
-    console.log(`waf-tester on http://127.0.0.1:${PORT}`);
+    console.log(`RiQS WAF tester on http://127.0.0.1:${PORT}`);
     await removeLegacyEngine();
     for (const p of selectedPolicies()) {
         try {

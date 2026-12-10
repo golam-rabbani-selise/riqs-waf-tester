@@ -8,3 +8,10 @@ data/
 .env
 .DS_Store
 node_modules/
+
+# Credentials and private exports
+.env.*
+!.env.example
+*.pem
+*.key
+Keys/

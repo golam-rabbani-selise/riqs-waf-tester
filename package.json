@@ -1,5 +1,5 @@
 {
-  "name": "waf-tester",
+  "name": "riqs-waf-tester",
   "private": true,
   "type": "module",
   "engines": { "node": ">=24" },

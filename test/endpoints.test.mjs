@@ -36,7 +36,7 @@ test('extractEndpoints: POST actions, [FromBody] classes, nesting, lists, base c
             public class Texts { public string De { get; set; } public string En { get; set; } }
             public class ProcessCaseCommand { public InsuranceCase CasePayload { get; set; } public string ProcessType { get; set; } }`);
         const eps = extractEndpoints(root);
-        assert.deepEqual(eps.map(e => e.path), ['/api/business-pcx/PCXWebService/PCXCommand/ProcessCase', '/api/business-pcx/PCXWebService/PCXCommand/UpsertScope']);
+        assert.deepEqual(eps.map(e => e.path), ['/api/business-praxismonitor/PraxisMonitorWebService/PCXCommand/ProcessCase', '/api/business-praxismonitor/PraxisMonitorWebService/PCXCommand/UpsertScope']);
         const up = eps.find(e => e.action === 'UpsertScope');
         assert.deepEqual(up.body, {
             CorrelationId: 'sample text', Note: 'sample text',
@@ -47,5 +47,14 @@ test('extractEndpoints: POST actions, [FromBody] classes, nesting, lists, base c
         const pc = eps.find(e => e.action === 'ProcessCase');
         assert.deepEqual(pc.unknownTypes, ['InsuranceCase']);
         assert.deepEqual(pc.body, { ProcessType: 'sample text' });
+        const full = extractEndpoints(root, { includeScalars: true });
+        const fullScope = full.find(e => e.action === 'UpsertScope');
+        assert.equal(fullScope.body.Count, 0);
+        assert.equal(fullScope.body.ScopeType, 0);
+        assert.equal(fullScope.body.Others[0].Id, '00000000-0000-0000-0000-000000000000');
+        assert.equal(fullScope.body.custom_name, 'sample text');
+        const fullCase = full.find(e => e.action === 'ProcessCase');
+        assert.equal(fullCase.body.CasePayload, null);
+        assert.deepEqual(fullCase.unknownTypes, ['InsuranceCase']);
     } finally { rmSync(root, { recursive: true, force: true }); }
 });
